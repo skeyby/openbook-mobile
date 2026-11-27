@@ -27,6 +27,8 @@ public struct Instance: Codable, Hashable, Sendable {
         var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
         parts.path = path
         parts.queryItems = query.isEmpty ? nil : query
+        // Form-style query parsers treat a bare plus as a space.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return parts.url!
     }
 }

@@ -95,6 +95,30 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             let fixture = Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures")!
             let person = try! JSONSerialization.jsonObject(with: Data(contentsOf: fixture))
             body = String(data: try! JSONSerialization.data(withJSONObject: ["myPerson": person]), encoding: .utf8)!
+        } else if url.path == "/rest/v1/search" {
+            let items = parts.queryItems ?? []
+            if url.scheme != "https" || url.host != "example.org" || request.httpMethod != "GET" ||
+                request.httpBody != nil || request.value(forHTTPHeaderField: "If-None-Match") != nil ||
+                items.count != 2 || !items.contains(.init(name: "type", value: "profile")) ||
+                parts.percentEncodedQuery?.contains("+") == true {
+                status = 400
+            } else {
+                switch items.first(where: { $0.name == "q" })?.value {
+                case "Éléa + & @alex@social.example #?=%":
+                    let fixture = Bundle.module.url(forResource: "search-profiles", withExtension: "json", subdirectory: "Fixtures")!
+                    body = try! String(contentsOf: fixture, encoding: .utf8)
+                case "nessun risultato":
+                    body = #"{"profiles":[]}"#
+                case "formato inatteso":
+                    body = #"{"other":[]}"#
+                case "a":
+                    status = 422
+                    body = #"{"errors":{"q":["Inserisci almeno due caratteri."]}}"#
+                case "istanza precedente": status = 404
+                case "troppe richieste": status = 429
+                default: status = 400
+                }
+            }
         } else if url.path == "/rest/v1/posts" {
             let query = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
             let isTimeline = query["engine"] == "timeline"
@@ -175,6 +199,43 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         let last = try await api.people(id: "01900000-0000-7000-8000-000000000000", relationship: .followers, after: page.people.last?.id, credentials: credentials)
         #expect(last.people.isEmpty)
         #expect(!last.hasNext)
+    }
+
+    @Test func profileSearchEncodesFreeTextAndDecodesReferences() async throws {
+        let (api, credentials) = try setup()
+        let profiles = try await api.searchProfiles(query: " \n Éléa + & @alex@social.example #?=% \t", credentials: credentials)
+        let profile = try #require(profiles.first)
+        #expect(profiles.count == 1)
+        #expect(profile.id == "01900000-0000-7000-8000-000000000001")
+        #expect(profile.personName == "Alex Example")
+        #expect(profile.handle == "@alex@social.example")
+        #expect(profile.personAvatar == nil)
+    }
+
+    @Test func profileSearchDistinguishesEmptyResultsFromInvalidResponsesAndBlankQueries() async throws {
+        let (api, credentials) = try setup()
+        #expect(try await api.searchProfiles(query: "nessun risultato", credentials: credentials).isEmpty)
+        await #expect(throws: OpenBookError.self) {
+            try await api.searchProfiles(query: "formato inatteso", credentials: credentials)
+        }
+        do {
+            _ = try await api.searchProfiles(query: " \t\n", credentials: credentials)
+            Issue.record("La ricerca vuota deve essere rifiutata senza una richiesta HTTP.")
+        } catch OpenBookError.message(let message) {
+            #expect(message == "Inserisci un nome, un nome utente o un handle.")
+        }
+    }
+
+    @Test(arguments: [("a", 422), ("istanza precedente", 404), ("troppe richieste", 429)])
+    func profileSearchPreservesHTTPFailures(query: String, status: Int) async throws {
+        let (api, credentials) = try setup()
+        do {
+            _ = try await api.searchProfiles(query: query, credentials: credentials)
+            Issue.record("Un errore HTTP non deve produrre risultati di ricerca.")
+        } catch OpenBookError.http(let received, let message) {
+            #expect(received == status)
+            if status == 422 { #expect(message == "Inserisci almeno due caratteri.") }
+        }
     }
 
     @Test func httpProblemsPreserveStatus() async throws {

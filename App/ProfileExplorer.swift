@@ -1,33 +1,196 @@
 import SwiftUI
 import OpenBookCore
+#if os(iOS)
+import UIKit
+#endif
 
 struct ProfileExplorer: View {
-    @State private var personID = ""
-    @Environment(AppNavigation.self) private var navigation
+    @EnvironmentObject private var store: AppStore
+    @FocusState private var isQueryFocused: Bool
+    #if os(iOS)
+    @State private var isKeyboardVisible = false
+    @ScaledMetric(relativeTo: .body) private var keyboardRowHeight: CGFloat = 58
+    #endif
+    let search: ProfileSearch
+    let autofocus: Bool
+    let resultsHeight: CGFloat
+    let limitsResultsWithKeyboard: Bool
+    let close: () -> Void
+    let openProfile: (String) -> Void
 
     var body: some View {
-        Form {
-            Section {
-                TextField("UUID della persona", text: $personID)
+        let request = search.request
+        let session = store.sessionRevision
+        VStack(alignment: .leading, spacing: 6) {
+            #if os(iOS)
+            resultRegion
+            #endif
+            searchField
+            #if os(macOS)
+            resultRegion
+            #endif
+        }
+        .padding(10)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
+        #endif
+        .task {
+            if autofocus {
+                await Task.yield()
+                if !Task.isCancelled { isQueryFocused = true }
+            }
+        }
+        .task(id: request) {
+            guard let request else { return }
+            await search.load(request) { term in
+                guard session == store.sessionRevision else { throw CancellationError() }
+                let credentials = try await store.authorizedCredentials()
+                try Task.checkCancellation()
+                guard session == store.sessionRevision else { throw CancellationError() }
+                let profiles = try await store.api.searchProfiles(query: term, credentials: credentials)
+                guard session == store.sessionRevision else { throw CancellationError() }
+                return profiles
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Nome, nome utente o handle", text: Binding(get: { search.query }, set: search.updateQuery))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
-                    .onSubmit { openProfile() }
-                Button("Apri profilo", systemImage: "person.crop.circle") { openProfile() }
-                    .disabled(UUID(uuidString: personID.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
-            } header: { Text("Cerca un profilo") } footer: {
-                Text("Inserisci l’identificativo della persona nella tua istanza. La ricerca per nome non è ancora disponibile.")
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Cerca profili")
+                    .accessibilityIdentifier("profile-search-field")
+                    .focused($isQueryFocused)
+                    .submitLabel(.search)
+                    .onSubmit { search.submit() }
             }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+
+            Button {
+                isQueryFocused = false
+                close()
+            } label: {
+                Label("Chiudi ricerca", systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
         }
-        .formStyle(.grouped)
-        .navigationTitle("Cerca profilo")
-        .modifier(BackNavigation())
+        .accessibilityElement(children: .contain)
+        .accessibilitySortPriority(1)
     }
 
-    private func openProfile() {
-        let id = personID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if UUID(uuidString: id) != nil { navigation.path.append(.person(id)) }
+    @ViewBuilder
+    private var resultRegion: some View {
+        #if os(iOS)
+        if limitsResultsWithKeyboard, isKeyboardVisible, isQueryFocused,
+           case .results(let profiles) = search.state, !profiles.isEmpty {
+            keyboardResults(profiles)
+        } else {
+            standardResultRegion
+        }
+        #else
+        standardResultRegion
+        #endif
+    }
+
+    #if os(iOS)
+    private func keyboardResults(_ profiles: [PersonReference]) -> some View {
+        let rowHeight = max(52, keyboardRowHeight)
+        let visibleCount = min(3, profiles.count)
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(profiles) { person in
+                    resultRow(person, height: rowHeight)
+                        .overlay(alignment: .bottom) {
+                            if person.id != profiles.last?.id { Divider().allowsHitTesting(false) }
+                        }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.never)
+        .frame(height: min(resultsHeight, rowHeight * CGFloat(visibleCount)))
+    }
+    #endif
+
+    @ViewBuilder
+    private var standardResultRegion: some View {
+        switch search.state {
+        case .idle: EmptyView()
+        default:
+            ViewThatFits(in: .vertical) {
+                results.fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    results
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .frame(maxHeight: resultsHeight)
+        }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        switch search.state {
+        case .idle: EmptyView()
+        case .loading:
+            ProgressView("Ricerca in corso…").padding(8)
+        case .results(let profiles):
+            if profiles.isEmpty {
+                Text("Nessun profilo trovato.").foregroundStyle(.secondary).padding(8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(profiles) { person in
+                        resultRow(person)
+                        if person.id != profiles.last?.id { Divider() }
+                    }
+                }
+            }
+        case .unavailable:
+            Text("La ricerca dei profili non è disponibile su questa istanza.").foregroundStyle(.secondary).padding(8)
+        case .failure(let message):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(message).foregroundStyle(.secondary)
+                Button("Riprova") { search.submit() }
+            }
+            .padding(8)
+        }
+    }
+
+    private func resultRow(_ person: PersonReference, height: CGFloat? = nil) -> some View {
+        Button {
+            isQueryFocused = false
+            openProfile(person.id)
+        } label: {
+            HStack(spacing: 8) {
+                PersonReferenceRow(person: person, singleLine: height != nil)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: height ?? 44, maxHeight: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

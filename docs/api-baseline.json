@@ -1,5 +1,5 @@
 {
-  "sha256": "0124fc49d6cf6539e87e37f51f1d94324969ad7dddce0484439bd02750500f2f",
+  "sha256": "bef248fdaafd79d20d6d5048d1ca8460c276c991bb1352ef8caef6675d2b2e01",
   "version": "0.1.0-draft",
   "operations": [
     "DELETE /me/follow-requests/{personId}",
@@ -24,6 +24,7 @@
     "GET /posts/{postId}",
     "GET /posts/{postId}/comments",
     "GET /posts/{postId}/comments/{commentId}",
+    "GET /search",
     "PATCH /me/follow-requests/{personId}",
     "PATCH /posts/{postId}",
     "PATCH /posts/{postId}/comments/{commentId}",

@@ -26,6 +26,8 @@ if args.record:
     baseline.write_text(json.dumps(record, indent=2) + '\n')
     examples = spec['components']['schemas']['Person']['examples']
     (ROOT / 'Tests/OpenBookCoreTests/Fixtures/person.json').write_text(json.dumps(examples[0], indent=2) + '\n')
+    search = spec['paths']['/search']['get']['responses']['200']['content']['application/json']['example']
+    (ROOT / 'Tests/OpenBookCoreTests/Fixtures/search-profiles.json').write_text(json.dumps(search, indent=2) + '\n')
     post_examples = spec['paths']['/posts']['get']['responses']['200']['content']['application/json']['examples']
     for engine in ('world', 'timeline'):
         (ROOT / f'Tests/OpenBookCoreTests/Fixtures/posts-{engine}.json').write_text(json.dumps(post_examples[engine]['value'], indent=2) + '\n')

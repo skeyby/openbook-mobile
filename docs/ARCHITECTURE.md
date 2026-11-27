@@ -17,6 +17,7 @@ Revisione del contratto verificata: hash, versione dichiarata ed elenco operazio
 - OAuth: `/oauth/register`, `/oauth/authorize`, `/oauth/token`. Il percorso authorize è descritto nello schema di sicurezza, non come operazione separata.
 - Utente autenticato: `/rest/v1/me`, oggetto Me con myPerson. Lo stesso PersonView carica questo risultato oppure il profilo UUID richiesto, senza dedurre l’identità dal token.
 - Profili: `/rest/v1/persons/{personId}`.
+- Ricerca profili: `/rest/v1/search` con `q` e `type=profile`, risultati `PersonReference` ordinati dal server, senza paginazione.
 - Feed: `/rest/v1/posts`, array diretto Post. Timeline richiede engine=timeline, sort=postTimelineAt e direction=desc; Mondo engine=world e sort=postPublishedAt. La continuazione segue il Link rel="next" del server, preservando i parametri: Timeline necessita di after e afterAt insieme. Il client valida stessa origine, percorso, engine e ordine prima di usare il link.
 - Connessioni: suffissi `/followers` e `/following`, array di PersonReference e paginazione `after`, `limit`, `sort`, `direction`.
 - Il documento espone anche metadata OAuth. Per questa prima versione si usano i percorsi definiti nel contratto; non si aggiunge discovery dinamica di endpoint remoti.
@@ -39,6 +40,8 @@ PostFeed contiene l’unica macchina di caricamento/paginazione e PostListView l
 Il server restituisce post scritti e announce selezionati del profilo, senza garantire un archivio remoto completo. Non si filtrano autori diversi dal profilo: sono condivisioni legittime. Le azioni di scrittura rimangono basate sull’autore originale, non sul profilo da cui si sta navigando. Tombstone e overlay condivisi valgono in tutte le liste; cancellare l’ultima riga visibile produce lo stato vuoto quando non restano altre pagine.
 
 AppNavigation e AppRoute centralizzano tutte le destinazioni nel NavigationStack della home: profili, post, ricerca, follower/seguiti e migrazioni. PostRow naviga con lo stesso router in ogni contesto; nel dettaglio l’apertura del dettaglio è disabilitata per evitare una route ricorsiva. La sorgente mantiene il proprio stato tornando indietro. I modelli delle liste e del dettaglio riusano il client di rete della sessione.
+
+La lente nella barra della home apre ProfileExplorer sopra la tastiera su iOS e in un popover su macOS. ProfileSearch avvia la ricerca dopo 300 ms senza modifiche al termine, a partire da due caratteri. Invio consente la ricerca immediata anche con un solo carattere, nel rispetto dei limiti dell’istanza. La modifica del termine o la chiusura annulla la richiesta in corso. Un identificativo per richiesta impedisce alle risposte obsolete di aggiornare la lista, anche tornando allo stesso termine. La home conserva termine e risultati in memoria, riapre il pannello al ritorno dal profilo e azzera la ricerca al cambio di sessione.
 
 ## Dettaglio del post
 
@@ -64,7 +67,7 @@ PostLikes, osservabile e isolato al MainActor, condivide stato/errori e richiest
 
 ## Limiti deliberati
 
-Una sola sessione attiva. Timeline, selezionata inizialmente, è il feed dell’utente e comprende le condivisioni pertinenti. Mondo è il feed pubblico remoto già disponibile nell’istanza. Un menu dropdown nel titolo cambia sorgente; TimelineFeed è identificata dall’engine, così stato, cursore e scroll ripartono e il task della vecchia sorgente viene cancellato. Nessuna ricerca per nome o modifica del profilo: mancano i rispettivi endpoint. Il menu apre il proprio profilo, la ricerca UUID e la disconnessione. Autori e risultati di ricerca portano ai dettagli nello stesso stack; tornare indietro conserva i post caricati e lo stato della lista.
+Una sola sessione attiva. Timeline, selezionata inizialmente, è il feed dell’utente e comprende le condivisioni pertinenti. Mondo è il feed pubblico remoto già disponibile nell’istanza. Un menu dropdown nel titolo cambia sorgente; TimelineFeed è identificata dall’engine, così stato, cursore e scroll ripartono e il task della vecchia sorgente viene cancellato. Il menu apre il proprio profilo e consente la disconnessione. Autori e risultati di ricerca portano ai dettagli nello stesso stack; tornare indietro conserva i post caricati e lo stato della lista.
 
 TimelineView serializza i caricamenti, mantiene visibile il trigger di fine lista durante la richiesta e segue solo link di pagina validati per la sorgente corrente. PostTimeline conserva ordine server e link successivo, elimina duplicati e interrompe la continuazione su pagina vuota/link già visto. Una pagina fallita lascia visibili i post già caricati e propone retry o ricaricamento iniziale (utile per HTTP 422 se il riferimento non è più disponibile); HTTP 401/403 cancella i dati visibili. Il refresh sostituisce il feed solo dopo una risposta valida.
 

@@ -14,7 +14,8 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 | GET /instance | Nome nella home; icona e descrizione lette dal modello ma volutamente non visualizzate |
 | GET /me | Identità autenticata e presentazione del proprio profilo |
 | GET /me/posts | Solo post propri pubblicati, paginazione per pubblicazione e after |
-| GET /persons/{personId} | Profilo navigabile da autore, UUID, relazioni e richieste ricevute |
+| GET /persons/{personId} | Profilo navigabile da autore, risultati di ricerca, relazioni e richieste ricevute |
+| GET /search | Ricerca profili per nome, nome utente o handle, risultati per rilevanza senza paginazione |
 | GET /persons/{personId}/followers e /following | Liste con scroll infinito e cursore personId |
 | GET/PUT/DELETE /persons/{personId}/follow | Stato in uscita none/pending/accepted, segui e annullamento |
 | GET /me/follow-requests | Richieste ricevute dal solo account autenticato, scroll infinito |
@@ -35,9 +36,13 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 
 - GET `/.well-known/oauth-authorization-server` è documentato ma non viene interrogato: il client usa i percorsi OAuth documentati dell’istanza. L’eventuale discovery richiede una validazione dedicata delle destinazioni prima di trasmettere credenziali.
 - ETag/If-None-Match non usati: le letture chiedono rappresentazioni complete senza cache privata persistente. Retry-After non avvia attese o tentativi automatici.
-- Il contratto non aggiunge ricerca per nome, modifica profilo, gestione di richieste rivolte a comunità o rimozione di follower già accettati. DELETE di una richiesta non è un comando per rimuovere un follower.
+- Il contratto non espone modifica profilo, gestione di richieste rivolte a comunità o rimozione di follower già accettati. DELETE di una richiesta non è un comando per rimuovere un follower.
 - Upload foto/video implementato per nuovi post su iOS; selezione audio, upload commenti e modifica allegati non implementati. Quote e sondaggi non sono esposti da questi input. I post possono contenere risorse non ancora rappresentate dal modello; gli errori server restano autorevoli.
 - I test automatici usano trasporto simulato. Il successo dei test non dimostra il funzionamento su una particolare istanza: seguire la [guida di verifica](VALIDATION.md) per il collaudo interattivo.
+
+## Ricerca profili
+
+GET /search richiede Bearer con scope `api`, invia `q` e `type=profile` e decodifica l’array `profiles` di `PersonReference` in ordine di rilevanza. L’istanza stabilisce la lunghezza minima della ricerca, il limite di risultati e quali profili conosciuti sono visibili. L’avatar può essere assente. Non ci sono continuazioni né richieste condizionali. Un array vuoto indica zero corrispondenze. L’interfaccia distingue endpoint indisponibile (404/405/501), validazione del termine (422), limiti o guasti temporanei e rifiuti di accesso.
 
 ## Commenti ed email verificata
 

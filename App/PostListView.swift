@@ -2,19 +2,23 @@ import SwiftUI
 import OpenBookCore
 
 /// One List owns scrolling; profile presentation and feed rows are never nested lists.
-struct PostListView<Header: View>: View {
+struct PostListView<Header: View, RefreshControl: View>: View {
     @EnvironmentObject private var store: AppStore
     @State private var feed: PostFeed
     let title: String?
     let isRefreshingHeader: Bool
     let refreshHeader: (() async -> Bool)?
     let header: Header
+    private let refreshControl: (PostRefreshButton) -> RefreshControl
 
     init(source: PostSource, api: APIClient, title: String?, isRefreshingHeader: Bool = false,
-         refreshHeader: (() async -> Bool)? = nil, @ViewBuilder header: () -> Header) {
+         refreshHeader: (() async -> Bool)? = nil,
+         @ViewBuilder refreshControl: @escaping (PostRefreshButton) -> RefreshControl = { (button: PostRefreshButton) -> PostRefreshButton in button },
+         @ViewBuilder header: () -> Header) {
         _feed = State(initialValue: PostFeed(source: source, api: api))
         self.title = title; self.isRefreshingHeader = isRefreshingHeader
         self.refreshHeader = refreshHeader; self.header = header()
+        self.refreshControl = refreshControl
     }
 
     var body: some View {
@@ -50,8 +54,7 @@ struct PostListView<Header: View>: View {
         .listStyle(.plain)
         .toolbar {
             ToolbarItem {
-                Button("Aggiorna", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                    .disabled(feed.isLoading || isRefreshingHeader)
+                refreshControl(PostRefreshButton(isDisabled: feed.isLoading || isRefreshingHeader, refresh: refresh))
             }
         }
         .task { if !feed.timeline.hasLoaded { await load(reset: true) } }
@@ -77,5 +80,15 @@ struct PostListView<Header: View>: View {
             store.management.ingest(page.posts, ifRevision: managementRevision)
             store.comments.ingestPosts(page.posts, ifRevision: commentRevision)
         }
+    }
+}
+
+struct PostRefreshButton: View {
+    let isDisabled: Bool
+    let refresh: @MainActor () async -> Void
+
+    var body: some View {
+        Button("Aggiorna", systemImage: "arrow.clockwise") { Task { await refresh() } }
+            .disabled(isDisabled)
     }
 }

@@ -1,8 +1,14 @@
 import SwiftUI
 import OpenBookCore
+#if os(iOS)
+import UIKit
+#endif
 
 struct TimelineView: View {
     @EnvironmentObject private var store: AppStore
+    #if os(iOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
     let instanceHost: String
     @State private var engine: PostEngine = .timeline
     @State private var confirmDisconnect = false
@@ -11,12 +17,48 @@ struct TimelineView: View {
     @State private var isComposing = false
     @State private var feedRevision = UUID()
     @State private var publicationMessage: String?
+    @State private var profileSearch = ProfileSearch()
+    @State private var isSearchPresented = false
+    @State private var autofocusSearch = true
+    @State private var restoreSearchOnBack = false
+
+    private var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
+        Group {
+            #if os(iOS)
+            ZStack {
+                timelineNavigation
+                    .accessibilityHidden(isSearchPresented)
+                    .allowsHitTesting(!isSearchPresented)
+                if isSearchPresented { searchOverlay }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isSearchPresented)
+            #else
+            timelineNavigation
+            #endif
+        }
+        .onChange(of: navigation.path.isEmpty, restoreSearchIfNeeded)
+        .onChange(of: store.sessionRevision, resetSearch)
+    }
+
+    private var timelineNavigation: some View {
         NavigationStack(path: $navigation.path) {
             PostListView(source: .feed(engine), api: store.api, title: nil, refreshHeader: {
                 await store.loadInstanceMetadata()
                 return true
+            }, refreshControl: { refreshButton in
+                if isPhone {
+                    accountMenu { refreshButton }
+                } else {
+                    refreshButton
+                }
             }) {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
@@ -39,7 +81,6 @@ struct TimelineView: View {
                     switch route {
                     case .myProfile: PersonView()
                     case .followRequests: FollowRequestsView()
-                    case .search: ProfileExplorer()
                     case .person(let id): PersonView(personID: id)
                     case .post(let id): PostDetailView(postID: id, api: store.api)
                     case .people(let id, let relationship): PeopleView(personID: id, relationship: relationship)
@@ -65,20 +106,10 @@ struct TimelineView: View {
                             .accessibilityIdentifier("new-post-button")
                     }
                     ToolbarItem {
-                        Menu {
-                            Button("Il mio profilo", systemImage: "person.crop.circle") { navigation.path.append(.myProfile) }
-                            Button("Cerca profilo per UUID", systemImage: "magnifyingglass") { navigation.path.append(.search) }
-                            if store.identityError != nil {
-                                Button("Ricarica account", systemImage: "arrow.clockwise") { Task { await store.loadCurrentPerson() } }
-                            }
-                            if store.instanceMetadataError != nil {
-                                Button("Ricarica nome istanza", systemImage: "arrow.clockwise") {
-                                    Task { await store.loadInstanceMetadata() }
-                                }
-                            }
-                            Divider()
-                            Button(store.requiresReauthentication ? "Accedi di nuovo" : "Scollega istanza", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmDisconnect = true }
-                        } label: { Label("Menu account", systemImage: "line.3.horizontal") }
+                        searchButton
+                    }
+                    if !isPhone {
+                        ToolbarItem { accountMenu { EmptyView() } }
                     }
                 }
                 .confirmationDialog("Scollegare l’istanza da questo dispositivo?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
@@ -117,6 +148,89 @@ struct TimelineView: View {
                 .font(.subheadline).padding().background(.regularMaterial)
             }
         }
+    }
+
+    private func accountMenu(@ViewBuilder refreshButton: () -> some View) -> some View {
+        Menu {
+            Button("Il mio profilo", systemImage: "person.crop.circle") { navigation.path.append(.myProfile) }
+            refreshButton()
+            if store.identityError != nil {
+                Button("Ricarica account", systemImage: "arrow.clockwise") { Task { await store.loadCurrentPerson() } }
+            }
+            if store.instanceMetadataError != nil {
+                Button("Ricarica nome istanza", systemImage: "arrow.clockwise") {
+                    Task { await store.loadInstanceMetadata() }
+                }
+            }
+            Divider()
+            Button(store.requiresReauthentication ? "Accedi di nuovo" : "Scollega istanza", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmDisconnect = true }
+        } label: { Label("Menu account", systemImage: "line.3.horizontal") }
+    }
+
+    private var searchButton: some View {
+        Button("Cerca profili", systemImage: "magnifyingglass") { presentSearch(autofocus: true) }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("profile-search-button")
+            #if os(macOS)
+            .help("Cerca profili")
+            .popover(isPresented: Binding(get: { isSearchPresented }, set: { presented in
+                if !presented { closeSearch() }
+            }), arrowEdge: .top) {
+                searchPanel(resultsHeight: 320).frame(width: 340)
+            }
+            #endif
+    }
+
+    #if os(iOS)
+    private var searchOverlay: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.2)
+                    .ignoresSafeArea(.container)
+                    .onTapGesture { closeSearch() }
+                    .accessibilityHidden(true)
+                searchPanel(resultsHeight: max(0, min(320, geometry.size.height - 80)))
+                    .frame(maxWidth: 500)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    .shadow(color: .black.opacity(0.15), radius: 14, y: 4)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+            }
+        }
+        .transition(.opacity)
+    }
+    #endif
+
+    private func searchPanel(resultsHeight: CGFloat) -> some View {
+        ProfileExplorer(search: profileSearch, autofocus: autofocusSearch, resultsHeight: resultsHeight,
+                        limitsResultsWithKeyboard: isPhone, close: closeSearch) { id in
+            restoreSearchOnBack = true
+            closeSearch()
+            navigation.path.append(.person(id))
+        }
+    }
+
+    private func presentSearch(autofocus: Bool) {
+        autofocusSearch = autofocus
+        profileSearch.resume()
+        isSearchPresented = true
+    }
+
+    private func closeSearch() {
+        profileSearch.cancelPending()
+        isSearchPresented = false
+    }
+
+    private func restoreSearchIfNeeded() {
+        guard navigation.path.isEmpty, restoreSearchOnBack else { return }
+        restoreSearchOnBack = false
+        presentSearch(autofocus: false)
+    }
+
+    private func resetSearch() {
+        closeSearch()
+        restoreSearchOnBack = false
+        profileSearch = ProfileSearch()
     }
 
     private func returnToTimeline() {

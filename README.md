@@ -7,7 +7,7 @@ The project is in early development and follows an evolving, experimental REST A
 ## Features
 
 - Personal Timeline and World feeds, with infinite scrolling and pull to refresh.
-- Profiles, personal posts, shared posts, followers and following; profile lookup by instance UUID.
+- Profiles, personal posts, shared posts, followers and following; profile search by name, username or handle.
 - Follow/unfollow, pending follow state, and approval or rejection of incoming follow requests.
 - Post details, likes and manual boosts, with shared state across screens.
 - Paginated comments and nested replies, with Markdown, custom emoji and existing attachments; edit or delete your own comments.
@@ -40,6 +40,10 @@ Instances should use HTTPS with a trusted certificate. HTTP is accepted only for
 
 Disconnecting removes the local session. It does not revoke the token remotely. A definitive token-refresh rejection clears the saved session and asks you to sign in again; temporary failures remain retryable. The current screen and draft stay in memory until you explicitly disconnect.
 
+Tap the magnifying glass in the home toolbar to search by name, username or handle. Results appear as you type in a panel above the iOS keyboard or a popover on macOS. With the iPhone keyboard open, the panel shows up to three results at a time and scrolls through the rest. The instance searches profiles it already knows, including remote accounts, and sets the result limit. Select a result to open the profile and go back to return to your search.
+
+On iPhone, pull down to refresh the home feed or choose **Menu account → Aggiorna**.
+
 Comments appear under the post in its detail screen and load more as you scroll. On instances without the comment endpoints, the app shows a non-blocking availability message and hides comment creation/replies; a manual retry can detect support after a server upgrade. Use **Scrivi un commento** or **Rispondi**; the comment inherits the post’s visibility. The menu on your own comments offers editing and deletion. Deleting a parent preserves its published replies, and unavailable parents are not hidden or treated as empty conversations. Post and comment creation require a verified account email; if verification is needed, the app preserves the draft and explains how to proceed on the instance website. The existing login remains usable after verification.
 
 On iOS, **Nuovo post → Aggiungi foto o video** opens the system photo picker. Preview selected media, reorder or remove it, and optionally add an alternative description (up to 1,000 characters). An attachment-only post can have empty text; whitespace-only text is rejected. The app reads the instance’s attachment limits, restricts selection to supported media types, and checks file count, individual sizes and the complete multipart request size before uploading. Text and alternative descriptions count toward the total; known request limits also apply to text-only posts. Limits are refreshed before sending; the server remains authoritative for formats, duration and any lower infrastructure limits.
@@ -52,7 +56,7 @@ Videos in posts and comments play inline automatically without sound while visib
 
 This is an early client, not a complete implementation of every OpenBook feature:
 
-- Profile-name search and profile editing are not implemented.
+- Profile editing is not implemented. Profile search requires an instance that exposes the search endpoint.
 - Comment likes are displayed as server-provided state/counts; the API does not yet expose comment-like actions. Comments and sibling replies are shown oldest first. Replies are grouped under their parent with indentation and a thread line; visual indentation is capped on deep threads to keep text readable.
 - Media selection is currently available on iOS; macOS keeps the text composer. There are no audio-file selection, attachment uploads for comments, polls or quotes. Basic post editing does not change attachments; unsupported post types may be rejected by the server.
 - Remote profiles and relationship lists contain what the authenticated instance knows and may be incomplete.

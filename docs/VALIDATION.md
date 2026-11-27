@@ -37,7 +37,10 @@ Use a dedicated test account and record the platform/OS, relevant API revision a
 
 - Connect to a reachable instance, complete browser authorization, relaunch to restore the session, and disconnect. Exercise canceled login and expired/revoked sessions.
 - Switch Timeline/World, paginate, refresh and retry failures. Verify that switching sources resets pagination and returning from a detail preserves the original feed.
+- On iPhone, verify that **Menu account → Aggiorna** and pull to refresh both reload the selected home feed. Check that macOS and profile toolbars still offer their refresh button.
 - Open authors, profiles, followers/following and your own posts. Check scrolling, remote-list caveats, profile margins, long names and large Dynamic Type.
+- Open search from the home toolbar. Check keyboard focus and positioning on iOS and the popover and Escape on macOS. Type a name, username or handle, change it rapidly, and verify that results match the current term. Check empty results, rejected queries and an instance without the search endpoint. Open a result, go back, and verify that the search reopens with the same term and results.
+- With the iPhone software keyboard open, check queries with one, two and more than three matches. Scroll to a fourth match with the keyboard still visible. Repeat at a large Dynamic Type size.
 - Exercise likes, boosts, follow states and incoming requests. Verify shared state across screens, disabled concurrent actions, authoritative counts and read-only recovery after a confirmed write.
 - On iOS, import photos/videos, preview, reorder, describe and remove attachments; test attachment-only posts, missing/zero instance limits, image/video size boundaries, complete multipart limits (including text and descriptions), limits changing before submission, failed limit refresh, interrupted upload and deferred video success/failure/cancellation. Verify background/foreground polling and draft/session cleanup.
 - Create/edit/delete dedicated test posts and comments, including nested replies and a deleted/missing parent; check visibility, confirmation, draft retention and uncertain-outcome handling.

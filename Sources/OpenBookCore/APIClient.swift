@@ -47,6 +47,15 @@ public struct APIClient: Sendable {
         try await decode(authorizedRequest(path: "/rest/v1/me", credentials: credentials)).0
     }
 
+    public func searchProfiles(query: String, credentials: Credentials) async throws -> [PersonReference] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { throw OpenBookError.message("Inserisci un nome, un nome utente o un handle.") }
+        let parameters = [URLQueryItem(name: "q", value: term), .init(name: "type", value: "profile")]
+        let (result, _): (ProfileSearchResponse, HTTPURLResponse) = try await decode(
+            authorizedRequest(path: "/rest/v1/search", query: parameters, credentials: credentials))
+        return result.profiles
+    }
+
     public func posts(engine: PostEngine = .timeline, nextPage: URL? = nil, credentials: Credentials) async throws -> PostsPage {
         try await posts(source: .feed(engine), nextPage: nextPage, credentials: credentials)
     }
@@ -464,6 +473,10 @@ public struct APIClient: Sendable {
         }
         return (data, response)
     }
+}
+
+private struct ProfileSearchResponse: Decodable {
+    let profiles: [PersonReference]
 }
 
 private struct Problem: Decodable {
