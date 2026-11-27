@@ -63,4 +63,4 @@ Report the commands and outcome for the change being delivered. State unavailabl
 
 - Check inline videos in home/profile feeds, post details and comments: poster/loading/error/retry, muted autoplay at half visibility, scroll-off stop, manual pause/seek/audio, fullscreen preserving position, close and background/foreground. Verify content-warning protection, narrow widths, VoiceOver and both platforms with playable and unsupported media.
 
-- Verify the home has no duplicated pinned Timeline/Mondo heading. Check the grey content-warning box with long/missing warning text, Dynamic Type and VoiceOver; reveal/hide must protect text, images, custom emoji and video loading. Profile feed headings remain visible.
+- Verify the home shows both Timeline and Mondo below the instance name and VoiceOver identifies the active source. Check rounded post backgrounds and centered actions in light and dark appearance, including narrow widths and large Dynamic Type. Verify the content-warning box with long or missing warning text, Dynamic Type and VoiceOver. Reveal and hide must protect text, images, custom emoji and video loading. Profile feed headings remain visible.

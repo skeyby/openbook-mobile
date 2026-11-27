@@ -22,6 +22,8 @@ struct TimelineView: View {
     @State private var autofocusSearch = true
     @State private var restoreSearchOnBack = false
 
+    private var instanceName: String { store.instanceMetadata?.displayName ?? instanceHost }
+
     private var isPhone: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .phone
@@ -50,7 +52,7 @@ struct TimelineView: View {
 
     private var timelineNavigation: some View {
         NavigationStack(path: $navigation.path) {
-            PostListView(source: .feed(engine), api: store.api, title: nil, refreshHeader: {
+            PostListView(source: .feed(engine), api: store.api, title: nil, shadesPostRows: true, refreshHeader: {
                 await store.loadInstanceMetadata()
                 return true
             }, refreshControl: { refreshButton in
@@ -60,20 +62,15 @@ struct TimelineView: View {
                     refreshButton
                 }
             }) {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(store.instanceMetadata?.displayName ?? instanceHost)
-                        Text(engine.summary).font(.caption).foregroundStyle(.secondary)
-                        if store.requiresReauthentication {
-                            Text("Sessione scaduta. Usa Accedi di nuovo nel menu account per ricollegare l’istanza.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
+                if store.requiresReauthentication {
+                    Text("Sessione scaduta. Usa Accedi di nuovo nel menu account per ricollegare l’istanza.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 PostPublicationsView { feedRevision = UUID() }
             }
                 .id("\(engine.rawValue)-\(feedRevision.uuidString)")
-                .navigationTitle(store.instanceMetadata?.displayName ?? instanceHost)
+                .safeAreaInset(edge: .top, spacing: 0) { sourceBar }
+                .navigationTitle(instanceName)
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -92,20 +89,11 @@ struct TimelineView: View {
                     }
                 }
                 .toolbar {
+                    #if os(iOS)
                     ToolbarItem(placement: .principal) {
-                        Menu {
-                            Picker("Sorgente dei post", selection: $engine) {
-                                ForEach(PostEngine.allCases) { source in Text(source.title).tag(source) }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(engine.title).font(.headline)
-                                Image(systemName: "chevron.down").font(.caption.bold())
-                            }
-                        }
-                        .accessibilityLabel("Sorgente dei post: \(engine.title)")
-                        .accessibilityIdentifier("feed-source-menu")
+                        Text(instanceName).font(.headline).lineLimit(1)
                     }
+                    #endif
                     ToolbarItem {
                         Button(composer.hasDraft ? "Riprendi bozza" : "Nuovo post", systemImage: "square.and.pencil") { publicationMessage = nil; isComposing = true }
                             .accessibilityIdentifier("new-post-button")
@@ -153,6 +141,35 @@ struct TimelineView: View {
                 .font(.subheadline).padding().background(.regularMaterial)
             }
         }
+    }
+
+    private var sourceBar: some View {
+        HStack(spacing: 8) {
+            ForEach(PostEngine.allCases) { source in
+                let selected = engine == source
+                Button {
+                    engine = source
+                } label: {
+                    Text(source.title)
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            if selected { Capsule().fill(.tint).frame(width: 36, height: 2) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("feed-source-\(source.rawValue)")
+            }
+        }
+        .padding(.horizontal, 14)
+        .overlay(alignment: .bottom) { Divider().opacity(0.55) }
+        .background(.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sorgente dei post")
     }
 
     private func accountMenu(@ViewBuilder refreshButton: () -> some View) -> some View {
@@ -251,6 +268,7 @@ struct PostRow: View {
     let post: Post
     @Environment(AppNavigation.self) private var navigation
     var opensDetails = true
+    var centersActions = false
     @State private var revealed = false
     @State private var activeEditor: PostEditor?
     @State private var activeImage: PostImageSelection?
@@ -361,49 +379,7 @@ struct PostRow: View {
                 Label(location.displayName, systemImage: "mappin.and.ellipse")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 22) {
-                Button {
-                    Task { await store.likes.toggle(post: post) { try await store.authorizedCredentials() } }
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.likes.pending.contains(post.id) { ProgressView().controlSize(.mini) }
-                        Label(store.likes.state(for: post).count.map(String.init) ?? "—",
-                              systemImage: store.likes.state(for: post).liked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(store.likes.state(for: post).liked ? Color.indigo : Color.secondary)
-                .disabled(store.likes.pending.contains(post.id) || store.management.pending.contains(post.id))
-                .accessibilityLabel(store.likes.state(for: post).liked ? "Togli Mi piace" : "Metti Mi piace")
-                .accessibilityValue(store.likes.state(for: post).count.map { "\($0) Mi piace" } ?? "Contatore da aggiornare")
-                if opensDetails {
-                    Button { navigation.path.append(.post(post.id)) } label: {
-                        Label(store.comments.count(for: post).map(String.init) ?? "—", systemImage: "bubble")
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Apri dettaglio del post")
-                    .accessibilityValue(store.comments.count(for: post).map { "\($0) commenti" } ?? "Contatore commenti da aggiornare")
-                } else {
-                    Label(store.comments.count(for: post).map(String.init) ?? "—", systemImage: "bubble")
-                        .accessibilityLabel(store.comments.count(for: post).map { "\($0) commenti" } ?? "Contatore commenti da aggiornare")
-                }
-                Button {
-                    Task { await store.announces.toggle(post: post) { try await store.authorizedCredentials() } }
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.announces.pending.contains(post.id) { ProgressView().controlSize(.mini) }
-                        Label(store.announces.state(for: post).count.map(String.init) ?? "—", systemImage: "arrow.2.squarepath")
-                        if store.announces.state(for: post).announced { Image(systemName: "checkmark") }
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(store.announces.state(for: post).announced ? Color.indigo : Color.secondary)
-                .disabled(!store.announces.canToggle(post: post) || store.announces.pending.contains(post.id) || store.management.pending.contains(post.id))
-                .accessibilityLabel(store.announces.state(for: post).announced ? "Annulla rilancio" : "Rilancia post")
-                .accessibilityValue(store.announces.state(for: post).count.map { "\($0) condivisioni" } ?? "Contatore da aggiornare")
-            }
-            .font(.caption).foregroundStyle(.secondary)
+            postActions
             if store.comments.unknownCounts.contains(post.id.lowercased()) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let message = store.comments.countErrors[post.id.lowercased()] { Text(message).font(.footnote) }
@@ -432,6 +408,89 @@ struct PostRow: View {
                     }
                 }
             }
+        }
+    }
+
+    private var postActions: some View {
+        Group {
+            if centersActions {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { actionButtons }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(spacing: 4) { actionButtons }
+                }
+                .labelStyle(PostCardActionLabelStyle())
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: 22) { actionButtons }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        let likes = store.likes.state(for: post)
+        let comments = store.comments.count(for: post)
+        let announces = store.announces.state(for: post)
+        let minimumWidth: CGFloat? = centersActions ? 48 : nil
+
+        Button {
+            Task { await store.likes.toggle(post: post) { try await store.authorizedCredentials() } }
+        } label: {
+            HStack(spacing: 6) {
+                if store.likes.pending.contains(post.id) { ProgressView().controlSize(.mini) }
+                Label(likes.count.map(String.init) ?? "—",
+                      systemImage: likes.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            .frame(minWidth: minimumWidth, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(likes.liked ? Color.indigo : Color.secondary)
+        .disabled(store.likes.pending.contains(post.id) || store.management.pending.contains(post.id))
+        .accessibilityLabel(likes.liked ? "Togli Mi piace" : "Metti Mi piace")
+        .accessibilityValue(likes.count.map { "\($0) Mi piace" } ?? "Contatore da aggiornare")
+
+        if opensDetails {
+            Button { navigation.path.append(.post(post.id)) } label: {
+                Label(comments.map(String.init) ?? "—", systemImage: "bubble")
+                    .frame(minWidth: minimumWidth, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Apri dettaglio del post")
+            .accessibilityValue(comments.map { "\($0) commenti" } ?? "Contatore commenti da aggiornare")
+        } else {
+            Label(comments.map(String.init) ?? "—", systemImage: "bubble")
+                .accessibilityLabel(comments.map { "\($0) commenti" } ?? "Contatore commenti da aggiornare")
+        }
+
+        Button {
+            Task { await store.announces.toggle(post: post) { try await store.authorizedCredentials() } }
+        } label: {
+            HStack(spacing: 6) {
+                if store.announces.pending.contains(post.id) { ProgressView().controlSize(.mini) }
+                Label(announces.count.map(String.init) ?? "—", systemImage: "arrow.2.squarepath")
+                if announces.announced { Image(systemName: "checkmark") }
+            }
+            .frame(minWidth: minimumWidth, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(announces.announced ? Color.indigo : Color.secondary)
+        .disabled(!store.announces.canToggle(post: post) || store.announces.pending.contains(post.id) || store.management.pending.contains(post.id))
+        .accessibilityLabel(announces.announced ? "Annulla rilancio" : "Rilancia post")
+        .accessibilityValue(announces.count.map { "\($0) condivisioni" } ?? "Contatore da aggiornare")
+    }
+}
+
+private struct PostCardActionLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.font(.body.weight(.medium)).accessibilityHidden(true)
+            configuration.title.font(.footnote.monospacedDigit())
         }
     }
 }

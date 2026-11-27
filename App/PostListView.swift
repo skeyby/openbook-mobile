@@ -4,20 +4,23 @@ import OpenBookCore
 /// One List owns scrolling; profile presentation and feed rows are never nested lists.
 struct PostListView<Header: View, RefreshControl: View>: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var feed: PostFeed
     let title: String?
     let isRefreshingHeader: Bool
     let refreshHeader: (() async -> Bool)?
     let header: Header
+    private let shadesPostRows: Bool
     private let refreshControl: (PostRefreshButton) -> RefreshControl
 
-    init(source: PostSource, api: APIClient, title: String?, isRefreshingHeader: Bool = false,
+    init(source: PostSource, api: APIClient, title: String?, isRefreshingHeader: Bool = false, shadesPostRows: Bool = false,
          refreshHeader: (() async -> Bool)? = nil,
          @ViewBuilder refreshControl: @escaping (PostRefreshButton) -> RefreshControl = { (button: PostRefreshButton) -> PostRefreshButton in button },
          @ViewBuilder header: () -> Header) {
         _feed = State(initialValue: PostFeed(source: source, api: api))
         self.title = title; self.isRefreshingHeader = isRefreshingHeader
         self.refreshHeader = refreshHeader; self.header = header()
+        self.shadesPostRows = shadesPostRows
         self.refreshControl = refreshControl
     }
 
@@ -25,7 +28,19 @@ struct PostListView<Header: View, RefreshControl: View>: View {
         List {
             header
             Section {
-                ForEach(visiblePosts) { post in PostRow(post: post) }
+                ForEach(visiblePosts) { post in
+                    if shadesPostRows {
+                        PostRow(post: post, centersActions: true)
+                            .padding(.horizontal, 14)
+                            .background(.primary.opacity(colorScheme == .dark ? 0.055 : 0.032),
+                                        in: RoundedRectangle(cornerRadius: 16))
+                            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } else {
+                        PostRow(post: post)
+                    }
+                }
             } header: {
                 if let title { Text(title) }
             } footer: {
@@ -52,6 +67,10 @@ struct PostListView<Header: View, RefreshControl: View>: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(shadesPostRows ? .hidden : .automatic)
+        .background {
+            if shadesPostRows { Color.primary.opacity(0.018).background(.background) }
+        }
         .toolbar {
             ToolbarItem {
                 refreshControl(PostRefreshButton(isDisabled: feed.isLoading || isRefreshingHeader, refresh: refresh))
