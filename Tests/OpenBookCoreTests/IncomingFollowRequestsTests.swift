@@ -162,6 +162,18 @@ private final class RequestProtocol: URLProtocol, @unchecked Sendable {
         #expect(model.people.isEmpty && !model.hasNext && !model.hasLoaded)
     }
 
+    @Test func rejectedCursorRequiresRestart() async throws {
+        let (key, _, credentials, model) = try setup()
+        await model.load(reset: true) { credentials }
+        RequestBackend.shared.update(key) { $0.failure = 422 }
+        await model.load(reset: false) { credentials }
+        #expect(model.people.count == 2 && model.requiresReload)
+        await model.load(reset: false) { Issue.record("Rejected cursor was retried"); return credentials }
+        RequestBackend.shared.update(key) { $0.failure = nil }
+        await model.load(reset: true) { credentials }
+        #expect(!model.requiresReload && model.people.count == 2)
+    }
+
     @Test func duplicateWorkAndSessionResetCannotSendDecisions() async throws {
         let (key, _, credentials, model) = try setup()
         await model.load(reset: true) { credentials }

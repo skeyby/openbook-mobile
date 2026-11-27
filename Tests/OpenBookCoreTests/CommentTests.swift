@@ -225,8 +225,10 @@ private final class CommentProtocol: URLProtocol, @unchecked Sendable {
         let child = try JSONDecoder().decode(OpenBookCore.Comment.self, from: commentDocument(id: replyID, parent: commentID))
         let state = CommentManagement(api: api)
         let beforeEdit = state.revision
-        _ = try await state.edit(original, content: "New", currentPersonID: commentOwnID) { credentials }
+        let edited = try await state.edit(original, content: "New", currentPersonID: commentOwnID) { credentials }
         state.ingest([original], ifRevision: beforeEdit)
+        #expect(state.current(original)?.commentContent == "New")
+        state.ingest([edited], ifRevision: state.revision)
         #expect(state.current(original)?.commentContent == "New")
         try await state.delete(original, currentPersonID: commentOwnID) { credentials }
         state.ingest([original, child], ifRevision: state.revision)

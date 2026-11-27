@@ -41,10 +41,10 @@ public final class IncomingFollowRequests {
             try Task.checkCancellation()
             guard session == generation else { return }
             if reset { people = []; seenCursors = []; requiresReload = false }
-            var ids = Set(people.map(\.id))
-            people.append(contentsOf: page.people.filter { ids.insert($0.id).inserted })
+            var ids = Set(people.map { $0.id.lowercased() })
+            people.append(contentsOf: page.people.filter { ids.insert($0.id.lowercased()).inserted })
             cursor = page.people.last?.id
-            if let cursor { hasNext = page.hasNext && seenCursors.insert(cursor).inserted }
+            if let cursor { hasNext = page.hasNext && UUID(uuidString: cursor) != nil && seenCursors.insert(cursor.lowercased()).inserted }
             else { hasNext = false }
             hasLoaded = true
             pageRevision += 1
@@ -54,6 +54,7 @@ public final class IncomingFollowRequests {
             if case OpenBookError.http(let code, _) = error, [401, 403].contains(code) {
                 people = []; cursor = nil; hasNext = false; hasLoaded = false; seenCursors = []
             }
+            if !reset, case OpenBookError.http(422, _) = error { requiresReload = true }
             errorMessage = error.localizedDescription
         }
     }

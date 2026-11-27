@@ -27,7 +27,10 @@ public final class CommentManagement {
     }
     public func ingest(_ comments: [Comment], ifRevision expected: Int) {
         guard expected == revision else { return }
-        for comment in comments where !pending.contains(comment.id.lowercased()) { updates[comment.id.lowercased()] = nil }
+        for comment in comments {
+            let id = comment.id.lowercased()
+            if updates[id] != nil && !pending.contains(id) { updates[id] = comment }
+        }
     }
     public func count(for post: Post) -> Int? {
         unknownCounts.contains(post.id.lowercased()) ? nil : postCounts[post.id.lowercased()] ?? post.postCounters.postCommentsCount
@@ -56,7 +59,7 @@ public final class CommentManagement {
             postCounts[id] = post.postCounters.postCommentsCount
             unknownCounts.remove(id); countErrors[id] = nil
         } catch {
-            guard generation == session, !Task.isCancelled else { return }
+            guard generation == session, expected == revision, !Task.isCancelled else { return }
             unknownCounts.insert(id)
             countErrors[id] = "Contatore commenti non disponibile. Puoi rileggerlo senza ripetere l’operazione."
         }

@@ -3,9 +3,9 @@ import Testing
 @testable import OpenBookCore
 
 @MainActor @Suite struct CredentialRenewalTests {
-    private func credentials(_ token: String = "old", refresh: Bool = true) throws -> Credentials {
+    private func credentials(_ token: String = "old", refresh: Bool = true, refreshToken: String = "test-refresh") throws -> Credentials {
         let json: [String: Any] = ["access_token": token, "token_type": "Bearer", "expires_in": 30]
-            .merging(refresh ? ["refresh_token": "test-refresh"] : [:]) { a, _ in a }
+            .merging(refresh ? ["refresh_token": refreshToken] : [:]) { a, _ in a }
         return try Credentials(instance: Instance("https://example.org"), clientID: "test-client",
                                token: JSONDecoder().decode(TokenResponse.self, from: JSONSerialization.data(withJSONObject: json)))
     }
@@ -84,6 +84,29 @@ import Testing
             #expect(renewal.requiresReauthentication)
             #expect(calls == (hasRefresh ? 1 : 0))
         }
+    }
+
+    @Test(arguments: [false, true]) func storageRetryUsesRotatedCredentials(expired: Bool) async throws {
+        let renewal = CredentialRenewal()
+        let old = try credentials()
+        let rotated = try credentials("renewed", refreshToken: "rotated-refresh")
+        let storageError = OpenBookError.message("Storage unavailable")
+        do {
+            _ = try await renewal.authorized(current: old, refresh: { _ in rotated },
+                                             save: { _ in throw storageError },
+                                             invalidate: { _ in Issue.record("Storage failure must not invalidate the session") })
+            Issue.record("Expected a storage failure")
+        } catch { #expect(error.localizedDescription == storageError.localizedDescription) }
+
+        var refreshTokens: [String?] = []
+        var saved: [String] = []
+        let result = try await renewal.authorized(current: old, now: expired ? rotated.expiresAt : Date(), refresh: {
+            refreshTokens.append($0.refreshToken)
+            return try credentials("renewed-again")
+        }, save: { saved.append($0.accessToken) }, invalidate: { _ in })
+        #expect(refreshTokens == (expired ? ["rotated-refresh"] : []))
+        #expect(saved == (expired ? ["renewed", "renewed-again"] : ["renewed"]))
+        #expect(result.accessToken == saved.last)
     }
 
     @Test func concurrentCallersShareOneRefreshAndSave() async throws {

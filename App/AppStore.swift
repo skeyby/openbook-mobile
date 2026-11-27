@@ -151,7 +151,9 @@ final class AppStore: ObservableObject {
             currentPersonID = person.id
             identityError = nil
         } catch {
-            if generation == sessionGeneration { identityError = error.localizedDescription }
+            if generation == sessionGeneration, currentPersonID == nil, !Task.isCancelled {
+                identityError = error.localizedDescription
+            }
         }
     }
 

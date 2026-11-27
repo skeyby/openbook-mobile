@@ -95,7 +95,8 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             let fixture = Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures")!
             let person = try! JSONSerialization.jsonObject(with: Data(contentsOf: fixture))
             body = String(data: try! JSONSerialization.data(withJSONObject: ["myPerson": person]), encoding: .utf8)!
-        } else if url.path == "/rest/v1/persons/2f8c1653-5b14-4f82-a5b9-921e50fa4267", url.host == "example.org", request.httpMethod == "GET" {
+        } else if ["/rest/v1/persons/2f8c1653-5b14-4f82-a5b9-921e50fa4267", "/rest/v1/persons/01900000-0000-7000-8000-000000000099"].contains(url.path),
+                  url.host == "example.org", request.httpMethod == "GET" {
             let fixture = Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures")!
             body = try! String(contentsOf: fixture, encoding: .utf8)
         } else if url.path == "/rest/v1/search" {
@@ -290,6 +291,30 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
+    @Test func profileReadRejectsAResponseForAnotherPerson() async throws {
+        let (api, credentials) = try setup()
+        do {
+            _ = try await api.person(id: "01900000-0000-7000-8000-000000000099", credentials: credentials)
+            Issue.record("A different profile must be rejected.")
+        } catch OpenBookError.message(let message) {
+            #expect(message == "Il profilo ricevuto non corrisponde a quello richiesto.")
+        }
+    }
+
+    @Test func postFeedRejectsUnsupportedPaginationParameters() async throws {
+        let (api, credentials) = try setup()
+        let base = "https://example.org/rest/v1/posts?engine=world&after=01900000-0000-7000-8000-000000000002"
+        for extra in ["page=2", "cursor=ignored", "limit=0", "limit=101"] {
+            let nextPage = try #require(URL(string: "\(base)&\(extra)"))
+            do {
+                _ = try await api.posts(engine: .world, nextPage: nextPage, credentials: credentials)
+                Issue.record("Unsupported continuation parameter: \(extra)")
+            } catch OpenBookError.message(let message) {
+                #expect(message.contains("non appartiene alla sorgente selezionata"))
+            }
+        }
+    }
+
     @MainActor @Test func hashtagPostsDecodeOfficialPostsAndDistinguishEmptyFromUnavailable() async throws {
         let (api, credentials) = try setup()
         let tagged = try await api.posts(source: .hashtag(try #require(PostHashtag("photography"))), credentials: credentials)
@@ -348,8 +373,9 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
                        base + "&afterAt=2026-10-27T10:00:00Z", base + "&engine=world", base + "&page=2", base + "&cursor=x",
                        base + "&limit=0", base + "&limit=101", base + "&limit=20&limit=1", base + "&sort=postTimelineAt", base + "&direction=asc"]
         for link in invalid {
+            let nextPage = try #require(URL(string: link))
             do {
-                _ = try await api.posts(source: source, nextPage: try #require(URL(string: link)), credentials: credentials)
+                _ = try await api.posts(source: source, nextPage: nextPage, credentials: credentials)
                 Issue.record("An invalid continuation reached the hashtag feed.")
             } catch OpenBookError.message(let message) {
                 #expect(message.hasPrefix("La pagina successiva non appartiene"))

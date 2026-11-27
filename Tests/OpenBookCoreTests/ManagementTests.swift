@@ -14,6 +14,7 @@ private final class ManagementBackend: @unchecked Sendable {
         var deleteStatus = 204
         var readStatus = 200
         var unsupported = false
+        var returnedID: String?
     }
     private let lock = NSLock()
     private var states: [String: State] = [:]
@@ -45,6 +46,7 @@ private final class ManagementBackend: @unchecked Sendable {
             } else {
                 let fixture = Bundle.module.url(forResource: "posts-timeline", withExtension: "json", subdirectory: "Fixtures")!
                 var post = (try! JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [[String: Any]])[0]
+                if let returnedID = state.returnedID { post["postId"] = returnedID }
                 post["postTimelineAt"] = nil; post["postAnnounce"] = nil
                 post["postName"] = "Titolo originale"; post["postCW"] = true; post["postLanguage"] = "it"
                 if state.unsupported {
@@ -120,6 +122,10 @@ private final class ManagementProtocol: URLProtocol, @unchecked Sendable {
         #expect(displayed.postLanguage == "it")
         #expect(displayed.postTimelineAt == post.postTimelineAt)
         #expect(displayed.postAnnounce?.announceAuthor.id == post.postAnnounce?.announceAuthor.id)
+        let reread = try #require(editor.original)
+        management.ingest([reread], ifRevision: management.revision)
+        #expect(management.current(post)?.postContent == editor.content)
+        #expect(management.current(post)?.postAnnounce?.announceAuthor.id == post.postAnnounce?.announceAuthor.id)
     }
 
     @Test func visibilityOnlyPatchDoesNotSendText() async throws {
@@ -156,9 +162,14 @@ private final class ManagementProtocol: URLProtocol, @unchecked Sendable {
         #expect(await editor.save(using: management) { credentials } == false)
         #expect(editor.content == "Bozza da conservare")
         #expect(editor.errorMessage != nil)
+        #expect(editor.requiresReload && !editor.canSave)
+        #expect(await editor.save(using: management) { credentials } == false)
+        #expect(ManagementBackend.shared.state(key).patches == 1)
         #expect(management.current(post)?.postContent == post.postContent)
         #expect(management.updates.isEmpty)
         #expect(management.pending.isEmpty)
+        await editor.load { credentials }
+        #expect(!editor.requiresReload)
     }
 
     @Test func delete204RemovesPostAndOldFeedPagesCannotRestoreIt() async throws {
@@ -190,11 +201,13 @@ private final class ManagementProtocol: URLProtocol, @unchecked Sendable {
         ManagementBackend.shared.update(key) { $0.readStatus = 403 }
         await editor.load { credentials }
         #expect(!editor.canSave)
+        #expect(editor.hasChanges && editor.content == "Bozza")
         ManagementBackend.shared.update(key) { $0.readStatus = 200; $0.unsupported = true }
         let unsupported = try await api.post(id: post.id, credentials: credentials)
         #expect(!unsupported.supportsBasicEditing)
         await editor.load { credentials }
-        #expect(editor.original == nil)
+        #expect(!editor.canSave && editor.requiresReload)
+        #expect(editor.hasChanges && editor.content == "Bozza")
         #expect(await PostManagement(api: api).delete(post: unsupported, currentPersonID: post.postAuthor.id) { credentials })
     }
 
@@ -263,6 +276,17 @@ private final class ManagementProtocol: URLProtocol, @unchecked Sendable {
         #expect(detail.post == nil)
         #expect(detail.errorMessage != nil)
         #expect(ManagementBackend.shared.state(key).reads == 0)
+    }
+
+    @Test func postReadAndEditRejectResponsesForOtherPosts() async throws {
+        let (key, api, credentials, post) = try setup()
+        ManagementBackend.shared.update(key) { $0.returnedID = "01900000-0000-7000-8000-000000000099" }
+        let editor = PostEditor(postID: post.id, currentPersonID: post.postAuthor.id, api: api)
+        await editor.load { credentials }
+        #expect(editor.original == nil && !editor.canSave)
+        let management = PostManagement(api: api)
+        #expect(await management.edit(post: post, patch: try PatchPost(content: "Altro"), currentPersonID: post.postAuthor.id) { credentials } == nil)
+        #expect(management.updates.isEmpty)
     }
 
 }

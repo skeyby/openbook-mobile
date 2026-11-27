@@ -1,5 +1,5 @@
 {
-  "sha256": "51ad72fcefbbc374f84a074f3268b91123e3394be464fd4ade94b7f87ea20f6c",
+  "sha256": "c7a8bb3961f3286d9a269a4529d8fff8d31f4d0fff6387a210a65bf390688c21",
   "version": "0.1.0-draft",
   "operations": [
     "DELETE /me/follow-requests/{personId}",

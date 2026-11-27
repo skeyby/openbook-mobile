@@ -15,6 +15,7 @@ public final class CredentialRenewal {
     public private(set) var requiresReauthentication = false
     private var generation = 0
     private var active: (id: UUID, task: Task<Credentials, Error>)?
+    private var unsaved: Credentials?
 
     public init() { }
 
@@ -22,16 +23,24 @@ public final class CredentialRenewal {
         generation += 1
         active?.task.cancel()
         active = nil
+        unsaved = nil
         requiresReauthentication = false
     }
 
-    public func authorized(current: Credentials, now: Date = Date(),
+    public func authorized(current stored: Credentials, now: Date = Date(),
                            refresh: @escaping @MainActor (Credentials) async throws -> Credentials,
                            save: @escaping @MainActor (Credentials) throws -> Void,
                            invalidate: @escaping @MainActor (OAuthTokenError) throws -> Void) async throws -> Credentials {
         guard !requiresReauthentication else { throw OAuthTokenError.reauthenticationRequired }
-        if current.expiresAt > now.addingTimeInterval(60) { return current }
         if let active { return try await active.task.value }
+        let current: Credentials
+        if let unsaved {
+            try save(unsaved)
+            self.unsaved = nil
+            if unsaved.expiresAt > now { return unsaved }
+            current = unsaved
+        } else { current = stored }
+        if current.expiresAt > now.addingTimeInterval(60) { return current }
         guard current.refreshToken != nil else {
             requiresReauthentication = true
             try invalidate(.reauthenticationRequired)
@@ -40,12 +49,9 @@ public final class CredentialRenewal {
         let session = generation
         let id = UUID()
         let task = Task {
+            let renewed: Credentials
             do {
-                let renewed = try await refresh(current)
-                try Task.checkCancellation()
-                guard session == self.generation else { throw CancellationError() }
-                try save(renewed)
-                return renewed
+                renewed = try await refresh(current)
             } catch {
                 guard session == self.generation else { throw CancellationError() }
                 if let reason = error as? OAuthTokenError {
@@ -55,6 +61,13 @@ public final class CredentialRenewal {
                 }
                 throw error
             }
+            try Task.checkCancellation()
+            guard session == self.generation else { throw CancellationError() }
+            // Rotation has already happened. Retry storage before another refresh.
+            self.unsaved = renewed
+            try save(renewed)
+            self.unsaved = nil
+            return renewed
         }
         active = (id, task)
         defer { if active?.id == id { active = nil } }

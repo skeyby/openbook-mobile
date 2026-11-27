@@ -94,24 +94,24 @@ public struct APIClient: Sendable {
         let defaultPort = origin.scheme == "https" ? 443 : 80
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        let commonKeys: Set<String> = ["after", "sort", "direction"]
         var valid = url.scheme == origin.scheme && url.host == origin.host &&
             (url.port ?? defaultPort) == (origin.port ?? defaultPort) &&
             url.user == nil && url.password == nil && url.fragment == nil && url.path == source.path &&
             Set(items.map(\.name)).count == items.count &&
             (query["sort"] ?? source.sort) == source.sort && (query["direction"] ?? "desc") == "desc" &&
-            query["after"].flatMap(UUID.init(uuidString:)) != nil
+            query["after"].flatMap(UUID.init(uuidString:)) != nil &&
+            (query["limit"].map { Int($0).map { (1...100).contains($0) } ?? false } ?? true)
         switch source {
         case .feed(let engine):
-            valid = valid && (query["engine"] ?? "world") == engine.rawValue &&
+            valid = valid && Set(query.keys).isSubset(of: commonKeys.union(["engine", "limit", "afterAt"])) &&
+                (query["engine"] ?? "world") == engine.rawValue &&
                 (engine == .timeline ? !(query["afterAt"] ?? "").isEmpty : query["afterAt"] == nil)
-        case .mine:
-            valid = valid && Set(query.keys).isSubset(of: ["after", "limit", "sort", "direction"])
-        case .hashtag:
-            valid = valid && Set(query.keys).isSubset(of: ["after", "limit", "sort", "direction"]) &&
-                (query["limit"].map { Int($0).map { (1...100).contains($0) } ?? false } ?? true)
+        case .mine, .hashtag:
+            valid = valid && Set(query.keys).isSubset(of: commonKeys.union(["limit"]))
         case .person:
             valid = valid && !(query["afterAt"] ?? "").isEmpty &&
-                Set(query.keys).isSubset(of: ["after", "afterAt", "sort", "direction"])
+                Set(query.keys).isSubset(of: commonKeys.union(["afterAt"]))
         }
         guard valid else {
             throw OpenBookError.message("La pagina successiva non appartiene alla sorgente selezionata. Aggiorna il feed.")
@@ -119,14 +119,11 @@ public struct APIClient: Sendable {
     }
 
     public func comments(postID: String, nextPage: URL? = nil, credentials: Credentials) async throws -> CommentsPage {
-        var request = try commentRequest(postID: postID, credentials: credentials)
+        let query = [URLQueryItem(name: "limit", value: "20"), .init(name: "sort", value: "commentPublishedAt"), .init(name: "direction", value: "asc")]
+        var request = try commentRequest(postID: postID, query: query, credentials: credentials)
         if let nextPage {
             try validateCommentPage(nextPage, postID: postID, instance: credentials.instance)
             request.url = nextPage
-        } else {
-            var parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
-            parts.queryItems = [.init(name: "limit", value: "20"), .init(name: "sort", value: "commentPublishedAt"), .init(name: "direction", value: "asc")]
-            request.url = parts.url
         }
         let (comments, response): ([Comment], HTTPURLResponse) = try await decode(request)
         guard comments.allSatisfy({ $0.commentPostId.lowercased() == postID.lowercased() }) else {
@@ -208,11 +205,12 @@ public struct APIClient: Sendable {
         guard response.statusCode == 204 else { throw OpenBookError.message("Cancellazione non confermata. Ricarica i commenti prima di riprovare.") }
     }
 
-    private func commentRequest(postID: String, id: String? = nil, credentials: Credentials) throws -> URLRequest {
-        guard UUID(uuidString: postID) != nil, id == nil || UUID(uuidString: id!) != nil else {
+    private func commentRequest(postID: String, id: String? = nil, query: [URLQueryItem] = [], credentials: Credentials) throws -> URLRequest {
+        guard UUID(uuidString: postID) != nil, id.map({ UUID(uuidString: $0) != nil }) ?? true else {
             throw OpenBookError.message("Identificativo del post o del commento non valido.")
         }
-        return authorizedRequest(path: "/rest/v1/posts/\(postID.lowercased())/comments" + (id.map { "/\($0.lowercased())" } ?? ""), credentials: credentials)
+        let path = "/rest/v1/posts/\(postID.lowercased())/comments" + (id.map { "/\($0.lowercased())" } ?? "")
+        return authorizedRequest(path: path, query: query, credentials: credentials)
     }
 
     private func validateComment(_ comment: Comment, postID: String, id: String) throws {
@@ -309,7 +307,7 @@ public struct APIClient: Sendable {
     }
 
     public func post(id: String, credentials: Credentials) async throws -> Post {
-        try await decode(postRequest(id: id, credentials: credentials)).0
+        try await readPost(postRequest(id: id, credentials: credentials), id: id)
     }
 
     public func editPost(id: String, patch: PatchPost, credentials: Credentials) async throws -> Post {
@@ -317,7 +315,15 @@ public struct APIClient: Sendable {
         request.httpMethod = "PATCH"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(patch)
-        return try await decode(request).0
+        return try await readPost(request, id: id)
+    }
+
+    private func readPost(_ request: URLRequest, id: String) async throws -> Post {
+        let (post, reply): (Post, HTTPURLResponse) = try await decode(request)
+        guard reply.statusCode == 200, post.id.lowercased() == id.lowercased() else {
+            throw OpenBookError.message("Il post ricevuto non corrisponde a quello richiesto.")
+        }
+        return post
     }
 
     public func deletePost(id: String, credentials: Credentials) async throws {
@@ -377,7 +383,11 @@ public struct APIClient: Sendable {
     }
 
     public func person(id: String, credentials: Credentials) async throws -> Person {
-        try await decode(personRequest(id: id, credentials: credentials)).0
+        let person: Person = try await decode(personRequest(id: id, credentials: credentials)).0
+        guard person.id.lowercased() == id.lowercased() else {
+            throw OpenBookError.message("Il profilo ricevuto non corrisponde a quello richiesto.")
+        }
+        return person
     }
 
     public func person(mention: PostMention, credentials: Credentials) async throws -> Person {
@@ -393,11 +403,10 @@ public struct APIClient: Sendable {
     }
 
     public func people(id: String, relationship: Relationship, after: String?, credentials: Credentials) async throws -> PeoplePage {
-        var request = try personRequest(id: id, suffix: "/\(relationship.rawValue)", credentials: credentials)
-        var parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
-        parts.queryItems = [.init(name: "limit", value: "20"), .init(name: "sort", value: "personId"), .init(name: "direction", value: "asc")]
-        if let after { parts.queryItems?.append(.init(name: "after", value: after)) }
-        request.url = parts.url
+        if let after, UUID(uuidString: after) == nil { throw OpenBookError.message("Cursore persona non valido.") }
+        var query = [URLQueryItem(name: "limit", value: "20"), .init(name: "sort", value: "personId"), .init(name: "direction", value: "asc")]
+        if let after { query.append(.init(name: "after", value: after)) }
+        let request = try personRequest(id: id, suffix: "/\(relationship.rawValue)", query: query, credentials: credentials)
         let (people, response): ([PersonReference], HTTPURLResponse) = try await decode(request)
         // Only use the server's pagination signal; reconstruct the cursor URL locally.
         return PeoplePage(people: people, hasNext: hasNextPage(response) && !people.isEmpty)
@@ -437,9 +446,9 @@ public struct APIClient: Sendable {
         return request
     }
 
-    private func personRequest(id: String, suffix: String = "", credentials: Credentials) throws -> URLRequest {
+    private func personRequest(id: String, suffix: String = "", query: [URLQueryItem] = [], credentials: Credentials) throws -> URLRequest {
         guard UUID(uuidString: id) != nil else { throw OpenBookError.message("Inserisci un identificativo persona UUID valido.") }
-        return authorizedRequest(path: "/rest/v1/persons/\(id)\(suffix)", credentials: credentials)
+        return authorizedRequest(path: "/rest/v1/persons/\(id)\(suffix)", query: query, credentials: credentials)
     }
 
     private func decode<T: Decodable>(_ input: URLRequest, tokenExchange: Bool = false) async throws -> (T, HTTPURLResponse) {

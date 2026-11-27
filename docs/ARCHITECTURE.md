@@ -8,6 +8,8 @@ SwiftUI permette di condividere schermate tra iPhone, iPad e Mac. Un unico targe
 
 Il flusso di accesso registra una volta un client pubblico per istanza, genera verifier e state crittograficamente casuali, apre il browser di sistema e verifica la callback prima dello scambio. I token si salvano solo dopo una risposta valida. La chiave del Portachiavi non viene sincronizzata su altri dispositivi. Il client ID, pubblico, viene salvato in UserDefaults.
 
+Se il rinnovo riesce ma la scrittura nel Portachiavi fallisce, le credenziali rinnovate restano in memoria fino al successivo tentativo di scrittura o al reset della sessione. Ogni rinnovo successivo usa il token di refresh appena ricevuto.
+
 Le letture persone partono sempre dall’origine configurata. Per i post i link di paginazione vengono seguiti solo dopo averne validato origine, percorso, sorgente e ordinamento. Per le persone si ricostruisce la richiesta con il cursore personId. Non vengono seguiti redirect HTTP con credenziali. Immagini profilo e copertine sono richieste separatamente da AsyncImage senza Bearer token. Come punto di partenza si mantengono le politiche automatiche di Apple: nessuna cache immagini custom, TTL/FIFO o capacità impostata dall’app. Da iOS/macOS 27 AsyncImage documenta caching HTTP automatico secondo gli header del server; sulle versioni precedenti non si garantisce lo stesso riuso. Il client API autenticato mantiene invece la propria sessione effimera senza cache persistente.
 
 ## Contratto attuale
@@ -55,9 +57,9 @@ Le revisioni di PostLikes e PostManagement proteggono dalle letture del dettagli
 
 AppStore carica l’identità con /me e invalida l’ID al cambio di sessione. Le azioni di gestione sono esposte soltanto quando coincide con postAuthor.personId; il contesto announce e i ruoli descrittivi non autorizzano azioni sull’originale.
 
-PostEditor rilegge GET /posts/{postId} prima di compilare testo e visibilità, blocca salvataggi invariati/vuoti e invia solo le proprietà mutate di PatchPost. La modifica mantiene titolo/CW/lingua, gestiti dal server. Allegati, luogo e audience non supportate noti disabilitano l’editor; eventuali altre limitazioni del server restituiscono 409 senza modifiche. Rilettura e abbandono di una bozza richiedono conferma. Un fallimento non sostituisce il contenuto visualizzato.
+PostEditor rilegge GET /posts/{postId} prima di compilare testo e visibilità, blocca salvataggi invariati/vuoti e invia solo le proprietà mutate di PatchPost. La modifica mantiene titolo/CW/lingua, gestiti dal server. Allegati, luogo e audience non supportate noti disabilitano l’editor; eventuali altre limitazioni del server restituiscono 409 senza modifiche. Dopo un salvataggio fallito l’editor conserva la bozza e richiede una rilettura riuscita prima di un altro invio. Sostituire o abbandonare la bozza richiede conferma.
 
-PostManagement serializza PATCH e DELETE per post e conserva in memoria le risposte di modifica e le tombstone dei post eliminati. Gli overlay vengono applicati preservando postTimelineAt e postAnnounce della voce feed; revisioni e generazioni di sessione impediscono a risposte precedenti di annullare le modifiche o contaminare altri account. DELETE richiede conferma UI e si considera riuscita solo con 204 senza corpo. 404 e altri errori sono segnalati, senza dichiarare la cancellazione. Nessun retry automatico.
+PostManagement serializza PATCH e DELETE per post e conserva in memoria le risposte di modifica e le tombstone dei post eliminati. Gli overlay vengono applicati preservando postTimelineAt e postAnnounce della voce feed. Una rilettura aggiorna l’overlay già presente così che le liste precedentemente caricate mostrino lo stesso contenuto. Revisioni e generazioni di sessione escludono risposte iniziate prima di una modifica o in una sessione precedente. DELETE richiede conferma UI e si considera riuscita solo con 204 senza corpo. 404 e altri errori sono segnalati, senza dichiarare la cancellazione. Nessun retry automatico.
 
 ## Like
 

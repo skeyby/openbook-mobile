@@ -33,7 +33,9 @@ public final class PostManagement {
     }
     public func ingest(_ posts: [Post], ifRevision expected: Int) {
         guard expected == revision else { return }
-        for post in posts where !pending.contains(post.id) { updates[post.id] = nil }
+        for post in posts where updates[post.id] != nil && !pending.contains(post.id) {
+            updates[post.id] = post
+        }
     }
     public func reset() {
         generation += 1; revision += 1
@@ -91,6 +93,7 @@ public final class PostEditor: Identifiable {
     public private(set) var original: Post?
     public private(set) var isLoading = false
     public private(set) var isSaving = false
+    public private(set) var requiresReload = false
     public private(set) var errorMessage: String?
     @ObservationIgnored private let currentPersonID: String
     @ObservationIgnored private let api: APIClient
@@ -102,14 +105,18 @@ public final class PostEditor: Identifiable {
         guard let original else { return false }
         return content != original.postContent || visibility.rawValue != original.postVisibility
     }
-    public var canSave: Bool { original != nil && hasChanges && !isLoading && !isSaving && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var canSave: Bool {
+        original != nil && hasChanges && !isLoading && !isSaving && !requiresReload &&
+            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     public func load(credentials: () async throws -> Credentials) async {
         guard !isLoading, !isSaving else { return }
-        isLoading = true; errorMessage = nil; original = nil
+        isLoading = true; errorMessage = nil
         defer { isLoading = false }
         do {
             let credentials = try await credentials()
+            try Task.checkCancellation()
             let post = try await api.post(id: id, credentials: credentials)
             try Task.checkCancellation()
             guard post.isOwned(by: currentPersonID) else { throw OpenBookError.message("Puoi modificare soltanto i tuoi post.") }
@@ -117,7 +124,11 @@ public final class PostEditor: Identifiable {
                 throw OpenBookError.message("Questo post contiene elementi che non sono ancora modificabili nell’app.")
             }
             original = post; content = post.postContent; visibility = audience
-        } catch { errorMessage = error.localizedDescription }
+            requiresReload = false
+        } catch {
+            requiresReload = true
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func save(using management: PostManagement, credentials: () async throws -> Credentials) async -> Bool {
@@ -133,7 +144,8 @@ public final class PostEditor: Identifiable {
                 visibility = PostVisibility(rawValue: updated.postVisibility) ?? visibility
                 return true
             }
-            errorMessage = management.errors[id] ?? "Impossibile salvare il post."
+            requiresReload = true
+            errorMessage = management.errors[original.id] ?? "Impossibile salvare il post."
         } catch { errorMessage = error.localizedDescription }
         return false
     }
