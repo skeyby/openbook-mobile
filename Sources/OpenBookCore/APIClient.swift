@@ -106,6 +106,9 @@ public struct APIClient: Sendable {
                 (engine == .timeline ? !(query["afterAt"] ?? "").isEmpty : query["afterAt"] == nil)
         case .mine:
             valid = valid && Set(query.keys).isSubset(of: ["after", "limit", "sort", "direction"])
+        case .hashtag:
+            valid = valid && Set(query.keys).isSubset(of: ["after", "limit", "sort", "direction"]) &&
+                (query["limit"].map { Int($0).map { (1...100).contains($0) } ?? false } ?? true)
         case .person:
             valid = valid && !(query["afterAt"] ?? "").isEmpty &&
                 Set(query.keys).isSubset(of: ["after", "afterAt", "sort", "direction"])
@@ -375,6 +378,18 @@ public struct APIClient: Sendable {
 
     public func person(id: String, credentials: Credentials) async throws -> Person {
         try await decode(personRequest(id: id, credentials: credentials)).0
+    }
+
+    public func person(mention: PostMention, credentials: Credentials) async throws -> Person {
+        let matches = try await searchProfiles(query: mention.handle, credentials: credentials).filter(mention.matches)
+        try Task.checkCancellation()
+        guard let profile = matches.first else {
+            throw OpenBookError.message("Il profilo \(mention.handle) non è disponibile nella ricerca di questa istanza.")
+        }
+        guard matches.allSatisfy({ $0.id.lowercased() == profile.id.lowercased() }) else {
+            throw OpenBookError.message("Più profili corrispondono a \(mention.handle).")
+        }
+        return try await person(id: profile.id, credentials: credentials)
     }
 
     public func people(id: String, relationship: Relationship, after: String?, credentials: Credentials) async throws -> PeoplePage {

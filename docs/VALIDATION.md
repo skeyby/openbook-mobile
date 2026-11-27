@@ -47,6 +47,9 @@ Use a dedicated test account and record the platform/OS, relevant API revision a
 - Check an instance without comment endpoints: unavailable message, no creation/reply actions, distinct handling of an inaccessible post, and recovery after server upgrade.
 - Check unverified-email creation errors for posts/comments, preserved drafts and retry after email confirmation.
 - Verify Markdown links and literal code, custom emoji loading/fallback/wrapping, and relative-date transitions including the 24-hour boundary.
+- Tap a full `@user@server` mention in the home feed, a post detail and a nested comment reply, then go back to the source. Check a profile unavailable in search, punctuation and emphasis around a mention, and adjacent email and Markdown links. Verify that inline and fenced code stay literal and a comment covered by a content warning remains hidden until revealed.
+- Open a hashtag from a post and a nested reply. Check a mixed-case or accented tag, scroll past the first page, and go back to the original feed or discussion. Check that an unavailable tag shows an error and a visible empty feed shows its empty state.
+- Tap a mention and a hashtag in a profile biography, then go back to the profile. Check that custom emoji, line breaks and literal Markdown and HTML markers keep their appearance.
 - Confirm content-warning protection before text/media downloads. Open attachments and avatars; check zoom, pan bounds, double tap, swipe/X, rotation and error retry.
 - Check light/dark appearance, VoiceOver metadata/actions, Reduce Motion, keyboard navigation and macOS Back/Escape behavior.
 

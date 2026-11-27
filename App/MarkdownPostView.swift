@@ -2,11 +2,17 @@ import SwiftUI
 import OpenBookCore
 
 struct MarkdownPostView: View {
+    @Environment(AppNavigation.self) private var navigation
     private let document: PostMarkdown
     private let emojis: [String: URL]?
 
     init(_ source: String, baseURL: URL? = nil, emojis: [String: URL]? = nil) {
         document = PostMarkdown(source, baseURL: baseURL)
+        self.emojis = emojis
+    }
+
+    init(plainText source: String, emojis: [String: URL]? = nil) {
+        document = PostMarkdown(plainText: source)
         self.emojis = emojis
     }
 
@@ -32,7 +38,12 @@ struct MarkdownPostView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
         .environment(\.openURL, OpenURLAction { url in
-            PostMarkdown.allows(url) ? .systemAction(url) : .discarded
+            switch document.destinations[url] {
+            case .mention(let mention): navigation.path.append(.mention(mention))
+            case .hashtag(let tag): navigation.path.append(.hashtag(tag))
+            case nil: return PostMarkdown.allows(url) ? .systemAction(url) : .discarded
+            }
+            return .handled
         })
     }
 

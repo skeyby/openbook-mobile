@@ -51,8 +51,100 @@ import Testing
     @Test func fediverseMentionsAreNotEmailLinks() {
         let document = PostMarkdown("@alex@example.org e alex@example.org")
         let links = document.blocks[0].text.runs.compactMap(\.link)
-        #expect(links.map(\.absoluteString) == ["mailto:alex@example.org"])
+        #expect(links.filter { $0.scheme == "mailto" }.map(\.absoluteString) == ["mailto:alex@example.org"])
+        #expect(links.first.flatMap { document.destinations[$0] } == .mention(PostMention(username: "alex", domain: "example.org")))
         #expect(String(document.blocks[0].text.characters) == "@alex@example.org e alex@example.org")
+    }
+
+    @Test func fullMentionsLinkWithoutChangingPunctuationOrMarkdownStyles() {
+        let document = PostMarkdown("👋 (**@Élea_2**@Social.Example), @blog.example@host.example.\nScrivi a elea@example.org e saluta @elea.")
+        let text = document.blocks[0].text
+        #expect(String(text.characters) == "👋 (@Élea_2@Social.Example), @blog.example@host.example.\nScrivi a elea@example.org e saluta @elea.")
+        let elea = PostMarkdown.Destination.mention(PostMention(username: "Élea_2", domain: "Social.Example"))
+        let blog = PostMarkdown.Destination.mention(PostMention(username: "blog.example", domain: "host.example"))
+        #expect(Set(document.destinations.values) == [elea, blog])
+        let emphasis = text.runs.first { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        #expect(emphasis?.link.flatMap { document.destinations[$0] } == elea)
+        let mentionRuns = text.runs.filter { $0.link.flatMap { document.destinations[$0] } != nil }
+        #expect(mentionRuns.map { String(text[$0.range].characters) }.joined(separator: "|") == "@Élea_2|@Social.Example|@blog.example@host.example")
+        #expect(text.runs.contains { $0.link?.absoluteString == "mailto:elea@example.org" })
+    }
+
+    @Test func mentionsSkipCodeExistingLinksURLsAndMalformedHandles() {
+        let document = PostMarkdown("""
+            `@code@example.org` [@linked@example.org](https://example.org/profile)
+            ![@image@example.org](https://example.org/photo.png) https://example.org/@path@example.net
+            [artefatto](openbook-link:0) @valid@example.org
+            x@not@example.org @double@example..org @extra@example.org@tail @port@example.org:8080
+
+            ```text
+            @block@example.org
+            ```
+            """)
+        #expect(Array(document.destinations.values) == [.mention(PostMention(username: "valid", domain: "example.org"))])
+        let links = document.blocks.flatMap { $0.text.runs.compactMap(\.link) }
+        #expect(links.filter { document.destinations[$0] != nil }.count == 1)
+        #expect(links.map(\.absoluteString).contains("https://example.org/profile"))
+        #expect(links.map(\.absoluteString).contains("https://example.org/photo.png"))
+        #expect(links.map(\.absoluteString).contains("https://example.org/@path@example.net"))
+        #expect(document.blocks.last?.text.runs.allSatisfy { $0.link == nil } == true)
+    }
+
+    @Test func hashtagsAndMentionsShareNavigationWithoutChangingVisibleLabels() throws {
+        let document = PostMarkdown("Ciao @alex@example.org (**#Fotografía_2**), #OpenBook e [#Remote](https://social.example/tags/remote).")
+        let text = try #require(document.blocks.first?.text)
+        #expect(String(text.characters) == "Ciao @alex@example.org (#Fotografía_2), #OpenBook e #Remote.")
+        let tag = try #require(PostHashtag(" #FOTOGRAFÍA_2 "))
+        #expect(tag.name == "fotografía_2")
+        #expect(tag.title == "#fotografía_2")
+        #expect(Set(document.destinations.values) == [
+            .mention(PostMention(username: "alex", domain: "example.org")), .hashtag(tag),
+            .hashtag(try #require(PostHashtag("openbook"))), .hashtag(try #require(PostHashtag("remote")))
+        ])
+        let emphasized = text.runs.first { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        #expect(emphasized?.link.flatMap { document.destinations[$0] } == .hashtag(tag))
+    }
+
+    @Test func hashtagsSkipCodeImageDescriptionsAndOrdinaryLinks() throws {
+        let document = PostMarkdown("""
+            `#codice` ![#foto](https://example.org/photo.png) [Leggi #articolo](https://example.org/article)
+            https://example.org/doc#fragment [falso](openbook-link:0) x#interno ##doppio /#percorso #visibile
+
+            ```text
+            #blocco
+            ```
+            """)
+        #expect(Array(document.destinations.values) == [.hashtag(try #require(PostHashtag("visibile")))])
+        let links = document.blocks.flatMap { $0.text.runs.compactMap(\.link) }
+        #expect(links.filter { document.destinations[$0] != nil }.count == 1)
+        #expect(links.map(\.absoluteString).contains("https://example.org/photo.png"))
+        #expect(links.map(\.absoluteString).contains("https://example.org/article"))
+        #expect(links.map(\.absoluteString).contains("https://example.org/doc#fragment"))
+    }
+
+    @Test func hashtagNamesRejectUnsafePathsAndOverlongTags() {
+        for invalid in ["", "#", "../posts", "#tag/other", "tag%2Fother", "##tag", "due parole", String(repeating: "é", count: 101)] {
+            #expect(PostHashtag(invalid) == nil)
+        }
+        #expect(PostMarkdown("#" + String(repeating: "a", count: 101)).destinations.isEmpty)
+        #expect(PostHashtag(String(repeating: "é", count: 100)) != nil)
+    }
+
+    @Test func biographyLinksPreserveLiteralTextEmojiAndURLFragments() throws {
+        let summary = "#Fotografía\n\n**Ciao** <b>mondo</b> :camera: @alex@example.org\nhttps://example.org/?q=#fragment e alex@example.org"
+        let document = PostMarkdown(plainText: summary)
+        let block = try #require(document.blocks.first)
+        let tag = try #require(PostHashtag("fotografía"))
+        #expect(document.blocks.count == 1 && block.kind == .paragraph)
+        #expect(String(block.text.characters) == summary)
+        #expect(Set(document.destinations.values) == [.hashtag(tag), .mention(PostMention(username: "alex", domain: "example.org"))])
+        #expect(block.text.runs.compactMap(\.link).count == 2)
+        #expect(block.text.runs.allSatisfy { $0.inlinePresentationIntent == nil })
+        let emoji = try #require(URL(string: "https://example.org/camera.png"))
+        #expect(CustomEmoji.parts(in: block.text, emojis: ["camera": emoji]).contains { part in
+            if case .image(_, let url) = part { return url == emoji }
+            return false
+        })
     }
 
     @Test func markdownImagesHaveReadableLinkedAltText() {

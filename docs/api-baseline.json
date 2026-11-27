@@ -1,5 +1,5 @@
 {
-  "sha256": "bef248fdaafd79d20d6d5048d1ca8460c276c991bb1352ef8caef6675d2b2e01",
+  "sha256": "51ad72fcefbbc374f84a074f3268b91123e3394be464fd4ade94b7f87ea20f6c",
   "version": "0.1.0-draft",
   "operations": [
     "DELETE /me/follow-requests/{personId}",
@@ -10,6 +10,7 @@
     "DELETE /posts/{postId}/comments/{commentId}",
     "DELETE /posts/{postId}/like",
     "GET /.well-known/oauth-authorization-server",
+    "GET /hashtags/{tag}/posts",
     "GET /instance",
     "GET /me",
     "GET /me/follow-requests",

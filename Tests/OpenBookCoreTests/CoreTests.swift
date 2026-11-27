@@ -95,6 +95,9 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             let fixture = Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures")!
             let person = try! JSONSerialization.jsonObject(with: Data(contentsOf: fixture))
             body = String(data: try! JSONSerialization.data(withJSONObject: ["myPerson": person]), encoding: .utf8)!
+        } else if url.path == "/rest/v1/persons/2f8c1653-5b14-4f82-a5b9-921e50fa4267", url.host == "example.org", request.httpMethod == "GET" {
+            let fixture = Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures")!
+            body = try! String(contentsOf: fixture, encoding: .utf8)
         } else if url.path == "/rest/v1/search" {
             let items = parts.queryItems ?? []
             if url.scheme != "https" || url.host != "example.org" || request.httpMethod != "GET" ||
@@ -107,6 +110,15 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
                 case "Éléa + & @alex@social.example #?=%":
                     let fixture = Bundle.module.url(forResource: "search-profiles", withExtension: "json", subdirectory: "Fixtures")!
                     body = try! String(contentsOf: fixture, encoding: .utf8)
+                case "@Alex@Social.Example.Org":
+                    body = """
+                        {"profiles":[
+                          {"personId":"01900000-0000-7000-8000-000000000002","personUsername":"alex","personDomain":"social.example.org.net","personName":"Other Alex"},
+                          {"personId":"2f8c1653-5b14-4f82-a5b9-921e50fa4267","personUsername":"alex","personDomain":"social.example.org","personName":"Alex Example"}
+                        ]}
+                        """
+                case "@alex@social.example":
+                    body = #"{"profiles":[{"personId":"2f8c1653-5b14-4f82-a5b9-921e50fa4267","personUsername":"alex","personDomain":"social.example.org","personName":"Alex Example"}]}"#
                 case "nessun risultato":
                     body = #"{"profiles":[]}"#
                 case "formato inatteso":
@@ -119,6 +131,8 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
                 default: status = 400
                 }
             }
+        } else if url.path.hasPrefix("/rest/v1/hashtags/") {
+            (status, body) = hashtagResponse(parts, headers: &headers)
         } else if url.path == "/rest/v1/posts" {
             let query = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
             let isTimeline = query["engine"] == "timeline"
@@ -160,6 +174,41 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
+
+    private func hashtagResponse(_ parts: URLComponents, headers: inout [String: String]) -> (Int, String) {
+        let query = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        guard parts.scheme == "https", parts.host == "example.org", request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "If-None-Match") == nil,
+              Set(query.keys).isSubset(of: ["after", "limit", "sort", "direction"]),
+              query["limit"] == "20", query["sort"] == "postPublishedAt", query["direction"] == "desc" else { return (400, "{}") }
+        switch parts.path {
+        case "/rest/v1/hashtags/photography/posts":
+            let fixture = Bundle.module.url(forResource: "hashtag-posts", withExtension: "json", subdirectory: "Fixtures")!
+            return (200, try! String(contentsOf: fixture, encoding: .utf8))
+        case "/rest/v1/hashtags/empty/posts": return (200, "[]")
+        case "/rest/v1/hashtags/fotografía/posts", "/rest/v1/hashtags/expired/posts":
+            let posts: [[String: Any]]
+            let next: String
+            let pageQuery = "limit=20&sort=postPublishedAt&direction=desc"
+            switch query["after"] {
+            case nil:
+                posts = [PostFixtures.object(2)]
+                next = "\(pageQuery)&after=\(PostFixtures.id(2))"
+            case PostFixtures.id(2):
+                if parts.path == "/rest/v1/hashtags/expired/posts" { return (422, #"{"errors":{"after":["Il post di riferimento non è disponibile."]}}"#) }
+                posts = [PostFixtures.object(2), PostFixtures.object(3)]
+                next = "\(pageQuery)&after=\(PostFixtures.id(3))"
+            case PostFixtures.id(3):
+                posts = [PostFixtures.object(4)]
+                next = "after=\(PostFixtures.id(3))&\(pageQuery)"
+            default: return (400, "{}")
+            }
+            headers["Link"] = "<https://example.org\(parts.percentEncodedPath)?\(next)>; rel=\"next\""
+            return (200, String(decoding: try! JSONSerialization.data(withJSONObject: posts), as: UTF8.self))
+        default: return (404, "{}")
+        }
+    }
+
     private func requestBody() -> Data {
         if let body = request.httpBody { return body }
         guard let stream = request.httpBodyStream else { return Data() }
@@ -223,6 +272,88 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
             Issue.record("La ricerca vuota deve essere rifiutata senza una richiesta HTTP.")
         } catch OpenBookError.message(let message) {
             #expect(message == "Inserisci un nome, un nome utente o un handle.")
+        }
+    }
+
+    @Test func mentionedProfileUsesFullHandleAndFetchesOnlyTheExactMatch() async throws {
+        let (api, credentials) = try setup()
+        let mention = PostMention(username: "Alex", domain: "Social.Example.Org")
+        let person = try await api.person(mention: mention, credentials: credentials)
+        #expect(person.id == "2f8c1653-5b14-4f82-a5b9-921e50fa4267")
+        #expect(person.handle == "@alex@social.example.org")
+
+        do {
+            _ = try await api.person(mention: PostMention(username: "alex", domain: "social.example"), credentials: credentials)
+            Issue.record("A result with a matching domain prefix is a different profile.")
+        } catch OpenBookError.message(let message) {
+            #expect(message.contains("@alex@social.example non è disponibile"))
+        }
+    }
+
+    @MainActor @Test func hashtagPostsDecodeOfficialPostsAndDistinguishEmptyFromUnavailable() async throws {
+        let (api, credentials) = try setup()
+        let tagged = try await api.posts(source: .hashtag(try #require(PostHashtag("photography"))), credentials: credentials)
+        #expect(tagged.posts.map(\.postContent) == ["A photo from the lakeside. #photography"])
+        #expect(tagged.posts.first?.postTimelineAt == nil)
+        #expect(tagged.nextPage == nil)
+
+        let empty = PostFeed(source: .hashtag(try #require(PostHashtag("empty"))), api: api)
+        await empty.load(reset: true) { credentials }
+        #expect(empty.timeline.hasLoaded && empty.timeline.posts.isEmpty)
+        #expect(empty.errorMessage == nil)
+
+        let missing = PostFeed(source: .hashtag(try #require(PostHashtag("missing"))), api: api)
+        await missing.load(reset: true) { credentials }
+        #expect(!missing.timeline.hasLoaded)
+        #expect(missing.errorMessage == "Il feed di #missing non è disponibile su questa istanza.")
+    }
+
+    @MainActor @Test func hashtagFeedFollowsEncodedLinksAndStopsAtRepeatedCursor() async throws {
+        let (api, credentials) = try setup()
+        let feed = PostFeed(source: .hashtag(try #require(PostHashtag("#Fotografía"))), api: api)
+        await feed.load(reset: true) { credentials }
+        let next = try #require(feed.timeline.nextPage)
+        #expect(next.path == "/rest/v1/hashtags/fotografía/posts")
+        #expect(next.absoluteString.contains("fotograf%C3%ADa"))
+        await feed.load(reset: false) { credentials }
+        #expect(feed.timeline.posts.map(\.id) == [PostFixtures.id(2), PostFixtures.id(3)])
+        await feed.load(reset: false) { credentials }
+        #expect(feed.timeline.posts.map(\.id) == [PostFixtures.id(2), PostFixtures.id(3), PostFixtures.id(4)])
+        #expect(!feed.timeline.hasNext)
+        #expect(feed.errorMessage == nil)
+    }
+
+    @MainActor @Test func hashtagCursorFailureAllowsRestart() async throws {
+        let (api, credentials) = try setup()
+        let feed = PostFeed(source: .hashtag(try #require(PostHashtag("expired"))), api: api)
+        await feed.load(reset: true) { credentials }
+        let next = try #require(feed.timeline.nextPage)
+        await feed.load(reset: false) { credentials }
+        #expect(feed.errorMessage?.contains("HTTP 422") == true)
+        #expect(feed.timeline.posts.count == 1)
+        #expect(feed.timeline.nextPage == next)
+        await feed.load(reset: true) { credentials }
+        #expect(feed.errorMessage == nil)
+        #expect(feed.timeline.posts.count == 1)
+    }
+
+    @Test func hashtagContinuationRejectsOtherSourcesAndUnsupportedParameters() async throws {
+        let (api, credentials) = try setup()
+        let source = PostSource.hashtag(try #require(PostHashtag("photography")))
+        let base = "https://example.org/rest/v1/hashtags/photography/posts?after=\(PostFixtures.id(2))"
+        let invalid = [base.replacingOccurrences(of: "photography", with: "nature"),
+                       base.replacingOccurrences(of: "example.org", with: "other.example"),
+                       base.replacingOccurrences(of: "/hashtags/photography", with: "/me"),
+                       base.replacingOccurrences(of: PostFixtures.id(2), with: "invalid"),
+                       base + "&afterAt=2026-10-27T10:00:00Z", base + "&engine=world", base + "&page=2", base + "&cursor=x",
+                       base + "&limit=0", base + "&limit=101", base + "&limit=20&limit=1", base + "&sort=postTimelineAt", base + "&direction=asc"]
+        for link in invalid {
+            do {
+                _ = try await api.posts(source: source, nextPage: try #require(URL(string: link)), credentials: credentials)
+                Issue.record("An invalid continuation reached the hashtag feed.")
+            } catch OpenBookError.message(let message) {
+                #expect(message.hasPrefix("La pagina successiva non appartiene"))
+            }
         }
     }
 

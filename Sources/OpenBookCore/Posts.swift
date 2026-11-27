@@ -10,6 +10,21 @@ public enum PostEngine: String, CaseIterable, Identifiable, Sendable {
     public var sort: String { self == .timeline ? "postTimelineAt" : "postPublishedAt" }
 }
 
+public struct PostHashtag: Hashable, Sendable {
+    static let namePattern = #"[\p{L}\p{N}_]{1,100}"#
+    private static let canonicalName = try! NSRegularExpression(pattern: "\\A\(namePattern)\\z")
+
+    public let name: String
+    public var title: String { "#\(name)" }
+
+    public init?(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed).lowercased()
+        guard Self.canonicalName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil else { return nil }
+        self.name = name
+    }
+}
+
 public struct Me: Decodable, Sendable {
     public let myPerson: Person
 }
@@ -108,11 +123,25 @@ public struct PostsPage: Sendable {
 
 /// Keeps server ordering, without rebuilding the engine-specific pagination boundary.
 public struct PostTimeline: Sendable {
+    private enum Continuation: Hashable, Sendable {
+        case cursor(String, String?)
+        case link(URL)
+
+        init(_ url: URL) {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if let after = query.first(where: { $0.name == "after" })?.value {
+                self = .cursor(after.lowercased(), query.first(where: { $0.name == "afterAt" })?.value)
+            } else {
+                self = .link(url)
+            }
+        }
+    }
+
     public private(set) var posts: [Post] = []
     public private(set) var nextPage: URL?
     public private(set) var hasLoaded = false
     public var hasNext: Bool { nextPage != nil }
-    private var seenPages: Set<URL> = []
+    private var seenPages: Set<Continuation> = []
 
     public init() { }
 
@@ -120,7 +149,7 @@ public struct PostTimeline: Sendable {
         if replacing { posts = []; seenPages = [] }
         var seen = Set(posts.map(\.id))
         posts.append(contentsOf: page.posts.filter { seen.insert($0.id).inserted })
-        if !page.posts.isEmpty, let next = page.nextPage, seenPages.insert(next).inserted {
+        if !page.posts.isEmpty, let next = page.nextPage, seenPages.insert(Continuation(next)).inserted {
             nextPage = next
         } else { nextPage = nil }
         hasLoaded = true

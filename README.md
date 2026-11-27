@@ -42,6 +42,10 @@ Disconnecting removes the local session. It does not revoke the token remotely. 
 
 Tap the magnifying glass in the home toolbar to search by name, username or handle. Results appear as you type in a panel above the iOS keyboard or a popover on macOS. With the iPhone keyboard open, the panel shows up to three results at a time and scrolls through the rest. The instance searches profiles it already knows, including remote accounts, and sets the result limit. Select a result to open the profile and go back to return to your search.
 
+Tap a `@user@server` mention in a post, comment or profile biography to open the matching profile in the app. The profile must be visible in the connected instance’s search results.
+
+Tap a `#hashtag` in any of those places to open its feed. It shows posts visible to you on the connected instance, newest first.
+
 On iPhone, pull down to refresh the home feed or choose **Menu account → Aggiorna**.
 
 Comments appear under the post in its detail screen and load more as you scroll. On instances without the comment endpoints, the app shows a non-blocking availability message and hides comment creation/replies; a manual retry can detect support after a server upgrade. Use **Scrivi un commento** or **Rispondi**; the comment inherits the post’s visibility. The menu on your own comments offers editing and deletion. Deleting a parent preserves its published replies, and unavailable parents are not hidden or treated as empty conversations. Post and comment creation require a verified account email; if verification is needed, the app preserves the draft and explains how to proceed on the instance website. The existing login remains usable after verification.

@@ -44,6 +44,8 @@ if args.record:
         (ROOT / f'Tests/OpenBookCoreTests/Fixtures/follow-{name}.json').write_text(json.dumps(example['value'], indent=2) + '\n')
     my_posts = spec['paths']['/me/posts']['get']['responses']['200']['content']['application/json']['examples']['owned']['value']
     (ROOT / 'Tests/OpenBookCoreTests/Fixtures/my-posts.json').write_text(json.dumps(my_posts, indent=2) + '\n')
+    tagged_posts = spec['paths']['/hashtags/{tag}/posts']['get']['responses']['200']['content']['application/json']['examples']['tagged']['value']
+    (ROOT / 'Tests/OpenBookCoreTests/Fixtures/hashtag-posts.json').write_text(json.dumps(tagged_posts, indent=2) + '\n')
     instance_examples = spec['paths']['/instance']['get']['responses']['200']['content']['application/json']['examples']
     for name, example in instance_examples.items():
         (ROOT / f'Tests/OpenBookCoreTests/Fixtures/instance-{name}.json').write_text(json.dumps(example['value'], indent=2) + '\n')

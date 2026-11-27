@@ -195,8 +195,12 @@ struct ProfileExplorer: View {
 }
 
 struct PersonView: View {
+    enum Target: Hashable {
+        case mine, id(String), mention(PostMention)
+    }
+
     @EnvironmentObject private var store: AppStore
-    var personID: String? = nil
+    let target: Target
     @State private var person: Person?
     @State private var errorMessage: String?
     @State private var isLoading = false
@@ -239,7 +243,7 @@ struct PersonView: View {
                             CustomEmojiText(person.personProfile.personName, emojis: person.personAttributes.personCustomEmojis,
                                             textStyle: .title, weight: .bold)
                             Text(person.handle).foregroundStyle(.secondary).textSelection(.enabled)
-                            if personID != nil { followControl(for: person) }
+                            if target != .mine { followControl(for: person) }
                             if person.personType == "application" { Label("Applicazione", systemImage: "app.badge") }
                             if person.personType == "feed" { Label("Feed", systemImage: "dot.radiowaves.left.and.right") }
                             if person.personType == "group" { Label("Comunità", systemImage: "person.3") }
@@ -247,7 +251,7 @@ struct PersonView: View {
                             if person.personAttributes.personMemorial { Label("Account commemorativo", systemImage: "heart") }
                             if person.personAttributes.personFollowApproval { Label("Richieste di seguito soggette ad approvazione", systemImage: "lock") }
                             if let summary = person.personProfile.personSummary, !summary.isEmpty {
-                                CustomEmojiText(summary, emojis: person.personAttributes.personCustomEmojis).textSelection(.enabled)
+                                MarkdownPostView(plainText: summary, emojis: person.personAttributes.personCustomEmojis)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -289,10 +293,10 @@ struct PersonView: View {
                 }
             }
         }
-        .navigationTitle(personID == nil ? "Il mio profilo" : "Profilo")
+        .navigationTitle(target == .mine ? "Il mio profilo" : "Profilo")
         .modifier(BackNavigation())
         .imageViewer(selection: $activeImage)
-        .task(id: personID) { _ = await load() }
+        .task(id: target) { _ = await load() }
     }
 
     @ViewBuilder
@@ -340,7 +344,7 @@ struct PersonView: View {
     }
 
     private func postSource(for person: Person) -> PostSource {
-        if personID == nil || person.personId.lowercased() == store.currentPersonID?.lowercased() { return .mine }
+        if target == .mine || person.personId.lowercased() == store.currentPersonID?.lowercased() { return .mine }
         return .person(person.personId)
     }
 
@@ -349,17 +353,30 @@ struct PersonView: View {
         guard !isLoading else { return false }
         isLoading = true
         errorMessage = nil
+        let session = store.sessionRevision
         defer { isLoading = false }
         do {
             let credentials = try await store.authorizedCredentials()
-            let result: Person
-            if let personID { result = try await store.api.person(id: personID, credentials: credentials) }
-            else { result = try await store.api.me(credentials: credentials).myPerson }
             try Task.checkCancellation()
+            guard session == store.sessionRevision else { return false }
+            let result: Person
+            switch target {
+            case .mine: result = try await store.api.me(credentials: credentials).myPerson
+            case .id(let id): result = try await store.api.person(id: id, credentials: credentials)
+            case .mention(let mention):
+                if let id = person?.id {
+                    result = try await store.api.person(id: id, credentials: credentials)
+                } else {
+                    result = try await store.api.person(mention: mention, credentials: credentials)
+                }
+            }
+            try Task.checkCancellation()
+            guard session == store.sessionRevision else { return false }
             person = result
-            if personID != nil {
+            if target != .mine {
                 await store.loadCurrentPerson()
                 try Task.checkCancellation()
+                guard session == store.sessionRevision else { return false }
                 if let ownID = store.currentPersonID, ownID.lowercased() != result.id.lowercased() {
                     await store.follows.load(personID: result.id) { try await store.authorizedCredentials() }
                 }
@@ -368,6 +385,7 @@ struct PersonView: View {
         } catch is CancellationError { }
         catch let error as URLError where error.code == .cancelled { }
         catch {
+            guard session == store.sessionRevision, !Task.isCancelled else { return false }
             // Do not keep previously visible data after access has been denied.
             person = nil
             errorMessage = error.localizedDescription

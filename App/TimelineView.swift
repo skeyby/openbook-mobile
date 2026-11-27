@@ -79,9 +79,14 @@ struct TimelineView: View {
                 #endif
                 .navigationDestination(for: AppRoute.self) { route in
                     switch route {
-                    case .myProfile: PersonView()
+                    case .myProfile: PersonView(target: .mine)
                     case .followRequests: FollowRequestsView()
-                    case .person(let id): PersonView(personID: id)
+                    case .person(let id): PersonView(target: .id(id))
+                    case .mention(let mention): PersonView(target: .mention(mention))
+                    case .hashtag(let tag):
+                        PostListView(source: .hashtag(tag), api: store.api, title: nil) { EmptyView() }
+                            .navigationTitle(tag.title)
+                            .modifier(BackNavigation())
                     case .post(let id): PostDetailView(postID: id, api: store.api)
                     case .people(let id, let relationship): PeopleView(personID: id, relationship: relationship)
                     }

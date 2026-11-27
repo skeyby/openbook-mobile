@@ -21,6 +21,7 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 | GET /me/follow-requests | Richieste ricevute dal solo account autenticato, scroll infinito |
 | PATCH/DELETE /me/follow-requests/{personId} | Approvazione con followStatus=accepted o rifiuto; solo 204 conferma |
 | GET /posts, GET /persons/{personId}/posts | Timeline/Mondo e post/condivisioni degli altri profili; Link validati per la sorgente |
+| GET /hashtags/{tag}/posts | Feed per hashtag da post, commenti e biografie, con paginazione per pubblicazione e `after` |
 | GET /posts/{postId} | Dettaglio e rilettura di reazioni/conteggi |
 | GET /posts/{postId}/comments | Tutti i livelli di risposta, ordine asc, thread annidati, scroll infinito e Link validato |
 | POST /posts/{postId}/comments | Testo e parent opzionale, senza upload o audience separata |
@@ -40,9 +41,15 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 - Upload foto/video implementato per nuovi post su iOS; selezione audio, upload commenti e modifica allegati non implementati. Quote e sondaggi non sono esposti da questi input. I post possono contenere risorse non ancora rappresentate dal modello; gli errori server restano autorevoli.
 - I test automatici usano trasporto simulato. Il successo dei test non dimostra il funzionamento su una particolare istanza: seguire la [guida di verifica](VALIDATION.md) per il collaudo interattivo.
 
+## Feed hashtag
+
+GET `/hashtags/{tag}/posts` usa il nome canonico minuscolo senza `#` e richiede Bearer con scope `api`. Restituisce un array diretto dei post visibili già noti all’istanza in ordine di pubblicazione decrescente, con `postId` a parità di data. Il client chiede 20 post per pagina. Segue il `Link` originale dopo aver validato origine, tag, ordine, `after` e l’eventuale limite. Il contratto ammette `after`, `limit`, `sort` e `direction`. Il client termina su pagina vuota o cursore ripetuto. Un `422` sulla continuazione consente di ricaricare dall’inizio. Un array vuoto su `200` è un feed vuoto. Il `404` segnala un tag non disponibile e viene mostrato come errore.
+
 ## Ricerca profili
 
 GET /search richiede Bearer con scope `api`, invia `q` e `type=profile` e decodifica l’array `profiles` di `PersonReference` in ordine di rilevanza. L’istanza stabilisce la lunghezza minima della ricerca, il limite di risultati e quali profili conosciuti sono visibili. L’avatar può essere assente. Non ci sono continuazioni né richieste condizionali. Un array vuoto indica zero corrispondenze. L’interfaccia distingue endpoint indisponibile (404/405/501), validazione del termine (422), limiti o guasti temporanei e rifiuti di accesso.
+
+Toccando una menzione completa in un post, commento o biografia, il client cerca l’handle e richiede una corrispondenza esatta di nome utente e dominio, senza distinzione tra maiuscole e minuscole. La corrispondenza deve identificare un solo UUID, usato poi per caricare il profilo tramite `GET /persons/{personId}`. La ricerca opera sui profili visibili e conosciuti dall’istanza.
 
 ## Commenti ed email verificata
 

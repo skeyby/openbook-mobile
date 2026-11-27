@@ -5,23 +5,31 @@ public enum PostSource: Hashable, Sendable {
     case feed(PostEngine)
     case person(String)
     case mine
+    case hashtag(PostHashtag)
 
     var path: String {
         switch self {
         case .feed: "/rest/v1/posts"
         case .mine: "/rest/v1/me/posts"
         case .person(let id): "/rest/v1/persons/\(id.lowercased())/posts"
+        case .hashtag(let tag): "/rest/v1/hashtags/\(tag.name)/posts"
         }
     }
     var sort: String {
-        switch self { case .feed(let engine): engine.sort; case .person: "postTimelineAt"; case .mine: "postPublishedAt" }
+        switch self {
+        case .feed(let engine): engine.sort
+        case .person: "postTimelineAt"
+        case .mine, .hashtag: "postPublishedAt"
+        }
     }
     var query: [URLQueryItem] {
         var items = [URLQueryItem(name: "sort", value: sort), .init(name: "direction", value: "desc")]
-        if case .feed(let engine) = self {
+        switch self {
+        case .feed(let engine):
             items += [.init(name: "engine", value: engine.rawValue), .init(name: "limit", value: "20")]
+        case .mine, .hashtag: items.append(.init(name: "limit", value: "20"))
+        case .person: break
         }
-        if case .mine = self { items.append(.init(name: "limit", value: "20")) }
         return items
     }
     func validate() throws {
@@ -31,7 +39,7 @@ public enum PostSource: Hashable, Sendable {
     }
 }
 
-/// The same loading, pagination and failure semantics for home and profile feeds.
+/// Shared loading and pagination for each post collection.
 @MainActor @Observable
 public final class PostFeed {
     public let source: PostSource
@@ -57,7 +65,14 @@ public final class PostFeed {
         } catch is CancellationError { }
         catch let error as URLError where error.code == .cancelled { }
         catch {
-            if case OpenBookError.http(let status, _) = error, [401, 403, 404].contains(status) { timeline.clear() }
+            if case OpenBookError.http(let status, _) = error {
+                if [401, 403, 404].contains(status) { timeline.clear() }
+                if case .hashtag(let tag) = source, [404, 405, 501].contains(status) {
+                    timeline.clear()
+                    errorMessage = "Il feed di \(tag.title) non è disponibile su questa istanza."
+                    return nil
+                }
+            }
             errorMessage = error.localizedDescription
         }
         return nil

@@ -74,7 +74,7 @@ struct PostDetailView: View {
             Button("Aggiorna post", systemImage: "arrow.clockwise") { Task { await load() } }
                 .disabled(detail.isLoading || comments.isLoading || store.management.deleted.contains(detail.postID))
         }
-        .task { await load() }
+        .task { if detail.post == nil { await load() } }
         .task(id: commentsAllowed) {
             if commentsAllowed && !comments.hasLoaded { await loadComments(reset: true) }
         }
