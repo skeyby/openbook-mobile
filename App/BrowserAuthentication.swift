@@ -12,7 +12,8 @@ final class BrowserAuthentication: NSObject, ASWebAuthenticationPresentationCont
 
     func authenticate(url: URL) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: OAuth.callbackScheme) { callback, error in
+            // The system can deliver this callback outside the main actor.
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: OAuth.callbackScheme) { @Sendable callback, error in
                 if let callback { continuation.resume(returning: callback) }
                 else { continuation.resume(throwing: error ?? OpenBookError.message("Accesso interrotto.")) }
             }

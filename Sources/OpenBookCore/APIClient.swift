@@ -71,22 +71,28 @@ public struct APIClient: Sendable {
             request = authorizedRequest(path: source.path, query: source.query, credentials: credentials)
         }
         let (posts, response): ([Post], HTTPURLResponse) = try await decode(request)
-        var next: URL?
-        if !posts.isEmpty, let header = response.value(forHTTPHeaderField: "Link") {
+        let next = try posts.isEmpty ? nil : nextLink(response, relativeTo: request.url)
+        if let next {
+            try validatePostPage(next, source: source, instance: credentials.instance)
+            if case .collection = source { try validateCollectionAnchor(next, lastID: posts.last?.id) }
+        }
+        return PostsPage(posts: posts, nextPage: next)
+    }
+
+    private func nextLink(_ response: HTTPURLResponse, relativeTo base: URL?) throws -> URL? {
+        if let header = response.value(forHTTPHeaderField: "Link") {
             let expression = try NSRegularExpression(pattern: #"<([^>]+)>([^<]*)"#)
             let ns = header as NSString
             for match in expression.matches(in: header, range: NSRange(location: 0, length: ns.length)) {
                 let parameters = ns.substring(with: match.range(at: 2))
                 guard parameters.range(of: #"rel\s*=\s*(?:"next"|next)(?:\s|;|,|$)"#, options: .regularExpression) != nil else { continue }
-                guard let url = URL(string: ns.substring(with: match.range(at: 1)), relativeTo: request.url)?.absoluteURL else {
+                guard let url = URL(string: ns.substring(with: match.range(at: 1)), relativeTo: base)?.absoluteURL else {
                     throw OpenBookError.message("Il link della pagina successiva non è valido.")
                 }
-                try validatePostPage(url, source: source, instance: credentials.instance)
-                next = url
-                break
+                return url
             }
         }
-        return PostsPage(posts: posts, nextPage: next)
+        return nil
     }
 
     private func validatePostPage(_ url: URL, source: PostSource, instance: Instance) throws {
@@ -112,6 +118,9 @@ public struct APIClient: Sendable {
         case .person:
             valid = valid && !(query["afterAt"] ?? "").isEmpty &&
                 Set(query.keys).isSubset(of: commonKeys.union(["afterAt"]))
+        case .collection:
+            try validateCollectionPage(url, path: source.path, filter: nil, instance: instance)
+            return
         }
         guard valid else {
             throw OpenBookError.message("La pagina successiva non appartiene alla sorgente selezionata. Aggiorna il feed.")
@@ -438,6 +447,142 @@ public struct APIClient: Sendable {
     private func hasNextPage(_ response: HTTPURLResponse) -> Bool {
         let link = response.value(forHTTPHeaderField: "Link") ?? ""
         return link.range(of: #"rel\s*=\s*(?:"next"|next)(?:\s|;|,|$)"#, options: .regularExpression) != nil
+    }
+
+    public func collections(source: CollectionSource, next: URL? = nil,
+                            credentials: Credentials) async throws -> CollectionPage<SavedCollection> {
+        switch source {
+        case .mine(let item):
+            if let item { try validateCollectionID(item.id) }
+            return try await loadCollectionPage(path: "/rest/v1/me/collections", filter: item?.parameter,
+                                                next: next, credentials: credentials)
+        case .person(let id):
+            try validateCollectionID(id)
+            return try await loadCollectionPage(path: "/rest/v1/persons/\(id.lowercased())/collections", filter: nil,
+                                                next: next, credentials: credentials)
+        }
+    }
+
+    public func collectionPeople(id: String, next: URL? = nil,
+                                 credentials: Credentials) async throws -> CollectionPage<CollectionPerson> {
+        let path = try collectionPath(id)
+        return try await loadCollectionPage(path: path + "/persons", filter: nil, next: next, credentials: credentials)
+    }
+
+    public func collection(id: String, credentials: Credentials) async throws -> SavedCollection {
+        let request = try authorizedRequest(path: collectionPath(id), credentials: credentials)
+        let (value, _): (SavedCollection, HTTPURLResponse) = try await decode(request)
+        try validateCollection(value, for: id)
+        return value
+    }
+
+    public func createCollection(name: String, visibility: CollectionVisibility, item: CollectionItem?,
+                                 credentials: Credentials) async throws -> SavedCollection? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(name.unicodeScalars.count) else {
+            throw OpenBookError.message("Il nome della collezione deve contenere da 1 a 100 caratteri.")
+        }
+        if let item { try validateCollectionID(item.id) }
+        var fields = ["collectionName": name, "collectionVisibility": visibility.rawValue]
+        if let item { fields[item.parameter.name] = item.id }
+        var request = authorizedRequest(path: "/rest/v1/collections", credentials: credentials)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(fields)
+        let (data, reply) = try await response(request)
+        guard reply.statusCode == 201 else { throw OpenBookError.message("Creazione della collezione non confermata.") }
+        return try? JSONDecoder().decode(SavedCollection.self, from: data)
+    }
+
+    public func updateCollection(id: String, description: String?, descriptionChanged: Bool, visibility: CollectionVisibility?,
+                                 credentials: Credentials) async throws -> SavedCollection {
+        guard (description?.unicodeScalars.count ?? 0) <= 2000 else {
+            throw OpenBookError.message("La descrizione può contenere al massimo 2000 caratteri.")
+        }
+        var fields: [String: String?] = [:]
+        if descriptionChanged { fields.updateValue(description, forKey: "collectionDescription") }
+        if let visibility { fields["collectionVisibility"] = visibility.rawValue }
+        guard !fields.isEmpty else { throw OpenBookError.message("Non ci sono modifiche da salvare.") }
+        var request = try authorizedRequest(path: collectionPath(id), credentials: credentials)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(fields)
+        let (value, reply): (SavedCollection, HTTPURLResponse) = try await decode(request)
+        guard reply.statusCode == 200 else { throw OpenBookError.message("Modifica della collezione non confermata.") }
+        try validateCollection(value, for: id)
+        return value
+    }
+
+    public func setCollectionMembership(_ saved: Bool, item: CollectionItem, collectionID: String,
+                                        credentials: Credentials) async throws {
+        let path = try collectionPath(collectionID)
+        try validateCollectionID(item.id)
+        var request = authorizedRequest(path: "\(path)/\(item.resource)/\(item.id)", credentials: credentials)
+        request.httpMethod = saved ? "PUT" : "DELETE"
+        let (_, reply) = try await response(request)
+        guard reply.statusCode == 204 else { throw OpenBookError.message("Salvataggio nella collezione non confermato.") }
+    }
+
+    private func validateCollectionID(_ id: String) throws {
+        guard UUID(uuidString: id) != nil else { throw OpenBookError.message("Identificativo non valido.") }
+    }
+
+    private func collectionPath(_ id: String) throws -> String {
+        try validateCollectionID(id)
+        return "/rest/v1/collections/\(id.lowercased())"
+    }
+
+    private func validateCollection(_ value: SavedCollection, for id: String) throws {
+        guard value.id.lowercased() == id.lowercased() else {
+            throw OpenBookError.message("La collezione ricevuta non corrisponde a quella richiesta.")
+        }
+    }
+
+    private func loadCollectionPage<Item: Decodable & Identifiable & Sendable>(
+        path: String, filter: URLQueryItem?, next: URL?, credentials: Credentials
+    ) async throws -> CollectionPage<Item> where Item.ID == String {
+        var query = [URLQueryItem(name: "limit", value: "20")]
+        if let filter { query.append(filter) }
+        var request = authorizedRequest(path: path, query: query, credentials: credentials)
+        if let next {
+            try validateCollectionPage(next, path: path, filter: filter, instance: credentials.instance)
+            request.url = next
+        }
+        let (items, reply): ([Item], HTTPURLResponse) = try await decode(request)
+        let link = try items.isEmpty ? nil : nextLink(reply, relativeTo: request.url)
+        if let link {
+            try validateCollectionPage(link, path: path, filter: filter, instance: credentials.instance)
+            try validateCollectionAnchor(link, lastID: items.last?.id)
+        }
+        return CollectionPage(items: items, next: link)
+    }
+
+    private func validateCollectionPage(_ link: URL, path: String, filter: URLQueryItem?, instance: Instance) throws {
+        let origin = instance.origin
+        let port = origin.scheme == "https" ? 443 : 80
+        let parts = URLComponents(url: link, resolvingAgainstBaseURL: false)
+        let query = parts?.queryItems ?? []
+        let keys = Set(query.map(\.name))
+        var allowedKeys: Set<String> = ["after", "limit"]
+        if let filter { allowedKeys.insert(filter.name) }
+        let after = query.first { $0.name == "after" }?.value
+        let limit = query.first { $0.name == "limit" }
+        guard link.scheme == origin.scheme, link.host == origin.host,
+              (link.port ?? port) == (origin.port ?? port),
+              link.user == nil, link.password == nil, link.fragment == nil, parts?.percentEncodedPath == path,
+              keys.count == query.count, keys.isSubset(of: allowedKeys),
+              after.flatMap(UUID.init(uuidString:)) != nil,
+              limit.map({ $0.value.flatMap(Int.init).map { (1...100).contains($0) } ?? false }) ?? true,
+              filter.map({ query.contains($0) }) ?? true else {
+            throw OpenBookError.message("La pagina successiva non appartiene alla collezione richiesta. Ricarica dall’inizio.")
+        }
+    }
+
+    private func validateCollectionAnchor(_ link: URL, lastID: String?) throws {
+        let after = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value
+        guard let lastID, after?.lowercased() == lastID.lowercased() else {
+            throw OpenBookError.message("Il riferimento della pagina successiva non corrisponde all’ultima voce. Ricarica dall’inizio.")
+        }
     }
 
     private func authorizedRequest(path: String, query: [URLQueryItem] = [], credentials: Credentials) -> URLRequest {

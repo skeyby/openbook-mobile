@@ -1,26 +1,40 @@
 import SwiftUI
 import OpenBookCore
 
+enum FeedLayout {
+    #if os(macOS)
+    private static let macColumnWidth: CGFloat = 680
+    static let windowMaxWidth = macColumnWidth + 80
+    #endif
+
+    static var columnWidth: CGFloat? {
+        #if os(macOS)
+        macColumnWidth
+        #else
+        nil
+        #endif
+    }
+}
+
 /// One List owns scrolling; profile presentation and feed rows are never nested lists.
 struct PostListView<Header: View, RefreshControl: View>: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.colorScheme) private var colorScheme
     @State private var feed: PostFeed
     let title: String?
     let isRefreshingHeader: Bool
+    let columnWidth: CGFloat?
     let refreshHeader: (() async -> Bool)?
     let header: Header
-    private let shadesPostRows: Bool
     private let refreshControl: (PostRefreshButton) -> RefreshControl
 
-    init(source: PostSource, api: APIClient, title: String?, isRefreshingHeader: Bool = false, shadesPostRows: Bool = false,
+    init(source: PostSource, api: APIClient, title: String?, isRefreshingHeader: Bool = false, columnWidth: CGFloat? = nil,
          refreshHeader: (() async -> Bool)? = nil,
          @ViewBuilder refreshControl: @escaping (PostRefreshButton) -> RefreshControl = { (button: PostRefreshButton) -> PostRefreshButton in button },
          @ViewBuilder header: () -> Header) {
         _feed = State(initialValue: PostFeed(source: source, api: api))
         self.title = title; self.isRefreshingHeader = isRefreshingHeader
+        self.columnWidth = columnWidth
         self.refreshHeader = refreshHeader; self.header = header()
-        self.shadesPostRows = shadesPostRows
         self.refreshControl = refreshControl
     }
 
@@ -29,17 +43,7 @@ struct PostListView<Header: View, RefreshControl: View>: View {
             header
             Section {
                 ForEach(visiblePosts) { post in
-                    if shadesPostRows {
-                        PostRow(post: post, centersActions: true)
-                            .padding(.horizontal, 14)
-                            .background(.primary.opacity(colorScheme == .dark ? 0.055 : 0.032),
-                                        in: RoundedRectangle(cornerRadius: 16))
-                            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    } else {
-                        PostRow(post: post)
-                    }
+                    PostRow(post: post)
                 }
             } header: {
                 if let title { Text(title) }
@@ -51,8 +55,13 @@ struct PostListView<Header: View, RefreshControl: View>: View {
             if let message = feed.errorMessage {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    Button("Riprova") { Task { await load(reset: !feed.timeline.hasLoaded) } }
-                    if feed.timeline.hasLoaded { Button("Ricarica dall’inizio") { Task { await refresh() } } }
+                    if !feed.needsRestart {
+                        Button("Riprova") { Task { await load(reset: !feed.timeline.hasLoaded) } }
+                    }
+                    if feed.timeline.hasLoaded {
+                        Button("Ricarica dall’inizio") { Task { await refresh() } }
+                            .disabled(feed.isLoading || isRefreshingHeader)
+                    }
                 }.padding(.vertical, 8)
             } else if feed.timeline.hasLoaded && visiblePosts.isEmpty && !feed.timeline.hasNext {
                 Text("Nessun post da mostrare.").foregroundStyle(.secondary)
@@ -67,10 +76,10 @@ struct PostListView<Header: View, RefreshControl: View>: View {
             }
         }
         .listStyle(.plain)
-        .scrollContentBackground(shadesPostRows ? .hidden : .automatic)
-        .background {
-            if shadesPostRows { Color.primary.opacity(0.018).background(.background) }
-        }
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: columnWidth)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.018).background(.background))
         .toolbar {
             ToolbarItem {
                 refreshControl(PostRefreshButton(isDisabled: feed.isLoading || isRefreshingHeader, refresh: refresh))
@@ -80,7 +89,17 @@ struct PostListView<Header: View, RefreshControl: View>: View {
         .refreshable { await refresh() }
     }
 
-    private var visiblePosts: [Post] { feed.timeline.posts.compactMap { store.management.current($0) } }
+    private var collectionID: String? {
+        if case .collection(let id) = feed.source { return id }
+        return nil
+    }
+
+    private var visiblePosts: [Post] {
+        feed.timeline.posts.compactMap { post in
+            if let collectionID, store.collectionMembership.wasRemoved(postID: post.id, from: collectionID) { return nil }
+            return store.management.current(post)
+        }
+    }
 
     private func refresh() async {
         guard !feed.isLoading, !isRefreshingHeader else { return }
@@ -93,11 +112,13 @@ struct PostListView<Header: View, RefreshControl: View>: View {
         let announceRevision = store.announces.revision
         let managementRevision = store.management.revision
         let commentRevision = store.comments.revision
+        let membershipRevision = store.collectionMembership.revision
         if let page = await feed.load(reset: reset, credentials: { try await store.authorizedCredentials() }) {
             store.likes.ingest(page.posts, ifRevision: reactionRevision)
             store.announces.ingest(page.posts, ifRevision: announceRevision)
             store.management.ingest(page.posts, ifRevision: managementRevision)
             store.comments.ingestPosts(page.posts, ifRevision: commentRevision)
+            store.collectionMembership.ingest(page.posts, collectionID: collectionID, ifRevision: membershipRevision)
         }
     }
 }

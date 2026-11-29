@@ -11,11 +11,6 @@ struct MarkdownPostView: View {
         self.emojis = emojis
     }
 
-    init(plainText source: String, emojis: [String: URL]? = nil) {
-        document = PostMarkdown(plainText: source)
-        self.emojis = emojis
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(document.blocks) { block in

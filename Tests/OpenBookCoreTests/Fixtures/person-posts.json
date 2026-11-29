@@ -24,7 +24,8 @@
     "postMyInteractions": {
       "postLiked": false,
       "postAnnounced": false,
-      "postDirectAnnounced": false
+      "postDirectAnnounced": false,
+      "postBookmarked": false
     },
     "postTimelineAt": "2026-10-26T10:00:00Z",
     "postAnnounce": {

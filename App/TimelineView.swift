@@ -52,7 +52,7 @@ struct TimelineView: View {
 
     private var timelineNavigation: some View {
         NavigationStack(path: $navigation.path) {
-            PostListView(source: .feed(engine), api: store.api, title: nil, shadesPostRows: true, refreshHeader: {
+            PostListView(source: .feed(engine), api: store.api, title: nil, columnWidth: FeedLayout.columnWidth, refreshHeader: {
                 await store.loadInstanceMetadata()
                 return true
             }, refreshControl: { refreshButton in
@@ -78,6 +78,8 @@ struct TimelineView: View {
                     switch route {
                     case .myProfile: PersonView(target: .mine)
                     case .followRequests: FollowRequestsView()
+                    case .myCollections: MyCollectionsView()
+                    case .collection(let id): CollectionDetailView(collectionID: id)
                     case .person(let id): PersonView(target: .id(id))
                     case .mention(let mention): PersonView(target: .mention(mention))
                     case .hashtag(let tag):
@@ -167,6 +169,8 @@ struct TimelineView: View {
         }
         .padding(.horizontal, 14)
         .overlay(alignment: .bottom) { Divider().opacity(0.55) }
+        .frame(maxWidth: FeedLayout.columnWidth)
+        .frame(maxWidth: .infinity)
         .background(.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sorgente dei post")
@@ -175,6 +179,7 @@ struct TimelineView: View {
     private func accountMenu(@ViewBuilder refreshButton: () -> some View) -> some View {
         Menu {
             Button("Il mio profilo", systemImage: "person.crop.circle") { navigation.path.append(.myProfile) }
+            Button("Collezioni", systemImage: "bookmark") { navigation.path.append(.myCollections) }
             refreshButton()
             if store.identityError != nil {
                 Button("Ricarica account", systemImage: "arrow.clockwise") { Task { await store.loadCurrentPerson() } }
@@ -198,7 +203,7 @@ struct TimelineView: View {
             .popover(isPresented: Binding(get: { isSearchPresented }, set: { presented in
                 if !presented { closeSearch() }
             }), arrowEdge: .top) {
-                searchPanel(resultsHeight: 320).frame(width: 340)
+                searchPanel(resultsHeight: 200).frame(width: 340)
             }
             #endif
     }
@@ -213,7 +218,8 @@ struct TimelineView: View {
                     .accessibilityHidden(true)
                 searchPanel(resultsHeight: max(0, min(320, geometry.size.height - 80)))
                     .frame(maxWidth: 500)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                    // Keep the material behind the panel so secondary content renders in the scroll view.
+                    .background { RoundedRectangle(cornerRadius: 22).fill(.regularMaterial) }
                     .shadow(color: .black.opacity(0.15), radius: 14, y: 4)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
@@ -267,14 +273,17 @@ struct PostRow: View {
     @EnvironmentObject private var store: AppStore
     let post: Post
     @Environment(AppNavigation.self) private var navigation
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pixelLength) private var pixelLength
     var opensDetails = true
-    var centersActions = false
     @State private var revealed = false
     @State private var activeEditor: PostEditor?
     @State private var activeImage: PostImageSelection?
     @State private var confirmDelete = false
+    @State private var showCollections = false
 
     var body: some View {
+        let card = RoundedRectangle(cornerRadius: 16)
         VStack(alignment: .leading, spacing: 14) {
             if let announce = post.postAnnounce {
                 Button { navigation.path.append(.person(announce.announceAuthor.personId)) } label: {
@@ -351,10 +360,21 @@ struct PostRow: View {
             if store.management.pending.contains(post.id) { ProgressView("Aggiornamento post…") }
         }
         .padding(.vertical, 14)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(colorScheme == .dark ? 0.055 : 0.032), in: card)
+        .overlay {
+            card.strokeBorder(.primary.opacity(colorScheme == .dark ? 0.05 : 0.035), lineWidth: pixelLength)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         .sheet(item: $activeEditor) { model in
             EditPostView(editor: model) { activeEditor = nil }
         }
+        .sheet(isPresented: $showCollections) { CollectionPicker(item: .post(post.id.lowercased())) }
         .imageViewer(selection: $activeImage)
         .confirmationDialog("Eliminare questo post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Elimina post", role: .destructive) {
@@ -412,19 +432,13 @@ struct PostRow: View {
     }
 
     private var postActions: some View {
-        Group {
-            if centersActions {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 18) { actionButtons }
-                        .fixedSize(horizontal: true, vertical: false)
-                    VStack(spacing: 4) { actionButtons }
-                }
-                .labelStyle(PostCardActionLabelStyle())
-                .frame(maxWidth: .infinity)
-            } else {
-                HStack(spacing: 22) { actionButtons }
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) { actionButtons }
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 4) { actionButtons }
         }
+        .labelStyle(PostCardActionLabelStyle())
+        .frame(maxWidth: .infinity)
         .font(.caption)
         .foregroundStyle(.secondary)
     }
@@ -434,7 +448,6 @@ struct PostRow: View {
         let likes = store.likes.state(for: post)
         let comments = store.comments.count(for: post)
         let announces = store.announces.state(for: post)
-        let minimumWidth: CGFloat? = centersActions ? 48 : nil
 
         Button {
             Task { await store.likes.toggle(post: post) { try await store.authorizedCredentials() } }
@@ -444,7 +457,7 @@ struct PostRow: View {
                 Label(likes.count.map(String.init) ?? "—",
                       systemImage: likes.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
             }
-            .frame(minWidth: minimumWidth, minHeight: 44)
+            .frame(minWidth: 48, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -456,7 +469,7 @@ struct PostRow: View {
         if opensDetails {
             Button { navigation.path.append(.post(post.id)) } label: {
                 Label(comments.map(String.init) ?? "—", systemImage: "bubble")
-                    .frame(minWidth: minimumWidth, minHeight: 44)
+                    .frame(minWidth: 48, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -475,7 +488,7 @@ struct PostRow: View {
                 Label(announces.count.map(String.init) ?? "—", systemImage: "arrow.2.squarepath")
                 if announces.announced { Image(systemName: "checkmark") }
             }
-            .frame(minWidth: minimumWidth, minHeight: 44)
+            .frame(minWidth: 48, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -483,6 +496,20 @@ struct PostRow: View {
         .disabled(!store.announces.canToggle(post: post) || store.announces.pending.contains(post.id) || store.management.pending.contains(post.id))
         .accessibilityLabel(announces.announced ? "Annulla rilancio" : "Rilancia post")
         .accessibilityValue(announces.count.map { "\($0) condivisioni" } ?? "Contatore da aggiornare")
+
+        if post.postVisibility != "direct" {
+            let saved = store.collectionMembership.bookmark(for: post)
+            Button { showCollections = true } label: {
+                Image(systemName: saved == true ? "bookmark.fill" : "bookmark")
+                    .font(.body.weight(.medium))
+                    .frame(minWidth: 48, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(saved == true ? Color.indigo : Color.secondary)
+            .accessibilityLabel("Salva in collezione")
+            .accessibilityValue(saved.map { $0 ? "Salvato" : "Da salvare" } ?? "Stato del salvataggio non disponibile")
+        }
     }
 }
 

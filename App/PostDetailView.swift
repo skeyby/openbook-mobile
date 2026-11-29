@@ -31,7 +31,6 @@ struct PostDetailView: View {
                     List {
                         Section {
                             PostRow(post: current, opensDetails: false)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         }
                         Section {
                             if commentsAllowed { commentContent }
@@ -48,6 +47,8 @@ struct PostDetailView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(Color.primary.opacity(0.018).background(.background))
                     #if os(iOS)
                     .listSectionSpacing(8)
                     #endif
@@ -219,11 +220,13 @@ struct PostDetailView: View {
         let announceRevision = store.announces.revision
         let managementRevision = store.management.revision
         let commentRevision = store.comments.revision
+        let membershipRevision = store.collectionMembership.revision
         if let fresh = await detail.load(credentials: { try await store.authorizedCredentials() }) {
             store.likes.ingest([fresh], ifRevision: reactionRevision)
             store.announces.ingest([fresh], ifRevision: announceRevision)
             store.management.ingest([fresh], ifRevision: managementRevision)
             store.comments.ingestPosts([fresh], ifRevision: commentRevision)
+            store.collectionMembership.ingest([fresh], ifRevision: membershipRevision)
             await loadComments(reset: true)
         }
     }

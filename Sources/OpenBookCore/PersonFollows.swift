@@ -14,6 +14,7 @@ public final class PersonFollows {
     public private(set) var states: [String: Follow] = [:]
     public private(set) var pending: Set<String> = []
     public private(set) var errors: [String: String] = [:]
+    public private(set) var revision = 0
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private var generation = 0
 
@@ -21,7 +22,24 @@ public final class PersonFollows {
 
     public func reset() {
         generation += 1
+        revision += 1
         states = [:]; pending = []; errors = [:]
+    }
+
+    public func ingest(_ members: [CollectionPerson], ifRevision expected: Int) {
+        guard expected == revision else { return }
+        for member in members {
+            let id = member.id.lowercased()
+            guard !pending.contains(id) else { continue }
+            states[id] = member.follow
+            errors[id] = nil
+        }
+    }
+
+    public func seed(_ value: Follow, for personID: String) {
+        let id = personID.lowercased()
+        guard states[id] == nil, errors[id] == nil, !pending.contains(id) else { return }
+        states[id] = value
     }
 
     public func load(personID: String, credentials: () async throws -> Credentials) async {
@@ -29,7 +47,8 @@ public final class PersonFollows {
         guard !pending.contains(id) else { return }
         let session = generation
         pending.insert(id); errors[id] = nil
-        defer { if session == generation { pending.remove(id) } }
+        revision += 1
+        defer { finish(id, session: session) }
         do {
             let credentials = try await credentials()
             try Task.checkCancellation()
@@ -52,7 +71,8 @@ public final class PersonFollows {
               let status = states[id]?.status else { return false }
         let session = generation
         pending.insert(id); errors[id] = nil
-        defer { if session == generation { pending.remove(id) } }
+        revision += 1
+        defer { finish(id, session: session) }
         do {
             let credentials = try await credentials()
             try Task.checkCancellation()
@@ -68,5 +88,11 @@ public final class PersonFollows {
             errors[id] = "\(error.localizedDescription) Aggiorna lo stato prima di riprovare."
             return false
         }
+    }
+
+    private func finish(_ id: String, session: Int) {
+        guard session == generation else { return }
+        pending.remove(id)
+        revision += 1
     }
 }

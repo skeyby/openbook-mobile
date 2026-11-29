@@ -27,7 +27,12 @@ struct ProfileExplorer: View {
             #endif
             searchField
             #if os(macOS)
-            resultRegion
+            // Reserve the viewport when the popover opens, before results arrive.
+            ScrollView {
+                results.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: resultsHeight)
             #endif
         }
         .padding(10)
@@ -95,21 +100,17 @@ struct ProfileExplorer: View {
         .accessibilitySortPriority(1)
     }
 
+    #if os(iOS)
     @ViewBuilder
     private var resultRegion: some View {
-        #if os(iOS)
         if limitsResultsWithKeyboard, isKeyboardVisible, isQueryFocused,
            case .results(let profiles) = search.state, !profiles.isEmpty {
             keyboardResults(profiles)
         } else {
             standardResultRegion
         }
-        #else
-        standardResultRegion
-        #endif
     }
 
-    #if os(iOS)
     private func keyboardResults(_ profiles: [PersonReference]) -> some View {
         let rowHeight = max(52, keyboardRowHeight)
         let visibleCount = min(3, profiles.count)
@@ -129,7 +130,6 @@ struct ProfileExplorer: View {
         .scrollDismissesKeyboard(.never)
         .frame(height: min(resultsHeight, rowHeight * CGFloat(visibleCount)))
     }
-    #endif
 
     @ViewBuilder
     private var standardResultRegion: some View {
@@ -146,6 +146,7 @@ struct ProfileExplorer: View {
             .frame(maxHeight: resultsHeight)
         }
     }
+    #endif
 
     @ViewBuilder
     private var results: some View {
@@ -205,68 +206,50 @@ struct PersonView: View {
     @State private var errorMessage: String?
     @State private var isLoading = false
     @State private var activeImage: PostImageSelection?
+    @State private var showCollections = false
+    @State private var profileCollections = CollectionPages<SavedCollection>()
+
+    private var profileRowInsets: EdgeInsets? {
+        #if os(macOS)
+        EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
+        #else
+        nil
+        #endif
+    }
 
     var body: some View {
         Group {
             if let person {
                 PostListView(source: postSource(for: person), api: store.api, title: "Post", isRefreshingHeader: isLoading,
-                             refreshHeader: { await load() }) {
+                             columnWidth: FeedLayout.columnWidth, refreshHeader: {
+                    guard await load() else { return false }
+                    await loadCollections(for: person.id, reset: true)
+                    return true
+                }) {
                     Section {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if let cover = safeImageURL(person.personProfile.personCoverImage) {
-                                // Size from the List row before aspect-fill: a wide image must
-                                // not widen the entire profile presentation and shift its text.
-                                GeometryReader { geometry in
-                                    AsyncImage(url: cover) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: { Color.indigo.opacity(0.08) }
-                                    .frame(width: geometry.size.width, height: geometry.size.height)
-                                    .clipped()
-                                }
-                                .frame(height: 140)
-                                .clipped()
-                                .accessibilityHidden(true)
-                            }
-                            if let avatarURL = safeImageURL(person.personProfile.personAvatar) {
-                                Button {
-                                    activeImage = PostImageSelection(id: "avatar-\(person.id)", url: avatarURL,
-                                                                     description: "Foto profilo di \(person.personProfile.personName)")
-                                } label: {
-                                    Avatar(url: avatarURL, size: 72)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Apri foto profilo di \(person.personProfile.personName)")
-                                .accessibilityHint("Apre la foto a tutto schermo con zoom")
-                            } else {
-                                Avatar(url: nil, size: 72)
-                            }
-                            CustomEmojiText(person.personProfile.personName, emojis: person.personAttributes.personCustomEmojis,
-                                            textStyle: .title, weight: .bold)
-                            Text(person.handle).foregroundStyle(.secondary).textSelection(.enabled)
-                            if target != .mine { followControl(for: person) }
-                            if person.personType == "application" { Label("Applicazione", systemImage: "app.badge") }
-                            if person.personType == "feed" { Label("Feed", systemImage: "dot.radiowaves.left.and.right") }
-                            if person.personType == "group" { Label("Comunità", systemImage: "person.3") }
-                            if person.personStatus == "inactive" { Label("Account inattivo", systemImage: "pause.circle") }
-                            if person.personAttributes.personMemorial { Label("Account commemorativo", systemImage: "heart") }
-                            if person.personAttributes.personFollowApproval { Label("Richieste di seguito soggette ad approvazione", systemImage: "lock") }
-                            if let summary = person.personProfile.personSummary, !summary.isEmpty {
-                                MarkdownPostView(plainText: summary, emojis: person.personAttributes.personCustomEmojis)
-                            }
+                        ProfileHeader(person: person, openAvatar: { activeImage = $0 }) {
+                            profileActions(for: person)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+                        .listRowInsets(profileRowInsets ?? EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
                     }
                     Section("Connessioni") {
                         if postSource(for: person) == .mine {
                             NavigationLink("Richieste di follow", value: AppRoute.followRequests)
+                                .listRowInsets(profileRowInsets)
                         }
-                        NavigationLink(value: AppRoute.people(person.personId, .followers)) { CountRow(title: "Follower", count: person.personFollowersCount) }
-                        NavigationLink(value: AppRoute.people(person.personId, .following)) { CountRow(title: "Seguiti", count: person.personFollowingCount) }
+                        NavigationLink(value: AppRoute.people(person.personId, .followers)) {
+                            CountRow(title: "Follower", count: person.personFollowersCount)
+                        }
+                        .listRowInsets(profileRowInsets)
+                        NavigationLink(value: AppRoute.people(person.personId, .following)) {
+                            CountRow(title: "Seguiti", count: person.personFollowingCount)
+                        }
+                        .listRowInsets(profileRowInsets)
                     }
                     if let destination = person.personAttributes.personMovedTo {
                         Section("Account trasferito") {
                             NavigationLink("Apri il nuovo profilo", value: AppRoute.person(destination.personId))
+                                .listRowInsets(profileRowInsets)
                         }
                     }
                     if let fields = person.personProfile.personFields, !fields.isEmpty {
@@ -277,12 +260,30 @@ struct PersonView: View {
                                         .foregroundStyle(.secondary)
                                     CustomEmojiText(field.value, emojis: person.personAttributes.personCustomEmojis).textSelection(.enabled)
                                 }
+                                .listRowInsets(profileRowInsets)
                             }
                         }
                     }
-                    if let errorMessage { Section { Text(errorMessage).foregroundStyle(.red) } }
+                    if !profileCollections.items.isEmpty {
+                        Section("Collezioni") {
+                            ForEach(profileCollections.items) { collection in
+                                CollectionLink(collection: collection).listRowInsets(profileRowInsets)
+                            }
+                            CollectionPagingControls(pages: profileCollections) { reset in
+                                await loadCollections(for: person.id, reset: reset)
+                            }
+                            .listRowInsets(profileRowInsets)
+                        }
+                    }
+                    if let errorMessage {
+                        Section { Text(errorMessage).foregroundStyle(.red).listRowInsets(profileRowInsets) }
+                    }
                 }
                 .id(postSource(for: person))
+                .task(id: person.id) {
+                    if !profileCollections.hasLoaded { await loadCollections(for: person.id, reset: true) }
+                }
+                .sheet(isPresented: $showCollections) { CollectionPicker(item: .person(person.id.lowercased())) }
             } else if isLoading {
                 ProgressView("Caricamento profilo…")
             } else {
@@ -297,6 +298,53 @@ struct PersonView: View {
         .modifier(BackNavigation())
         .imageViewer(selection: $activeImage)
         .task(id: target) { _ = await load() }
+    }
+
+    @ViewBuilder
+    private func profileActions(for person: Person) -> some View {
+        if target == .mine || store.currentPersonID?.lowercased() == person.id.lowercased() {
+            saveProfileButton(for: person)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 8) {
+                    followControl(for: person)
+                    saveProfileButton(for: person)
+                }
+                .fixedSize()
+                VStack(alignment: .leading, spacing: 8) {
+                    followControl(for: person)
+                    saveProfileButton(for: person)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func saveProfileButton(for person: Person) -> some View {
+        if person.personStatus == "active" {
+            Button {
+                showCollections = true
+            } label: {
+                Label("Salva profilo", systemImage: "bookmark")
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.bordered)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("profile-save-button")
+        }
+    }
+
+    private func loadCollections(for id: String, reset: Bool) async {
+        await profileCollections.load(reset: reset) { next in
+            let session = store.sessionRevision
+            let auth = try await store.authorizedCredentials()
+            try Task.checkCancellation()
+            guard session == store.sessionRevision else { throw CancellationError() }
+            let page = try await store.api.collections(source: .person(id), next: next, credentials: auth)
+            guard session == store.sessionRevision else { throw CancellationError() }
+            return page
+        }
     }
 
     @ViewBuilder
@@ -317,13 +365,17 @@ struct PersonView: View {
                                 }
                             }
                         } label: {
-                            switch status {
-                            case .none: Label("Segui", systemImage: "person.badge.plus")
-                            case .pending: Label("Richiesta inviata · Annulla", systemImage: "clock")
-                            case .accepted: Label("Segui già · Non seguire più", systemImage: "person.crop.circle.badge.checkmark")
+                            Group {
+                                switch status {
+                                case .none: Label("Segui", systemImage: "person.badge.plus")
+                                case .pending: Label("Richiesta inviata · Annulla", systemImage: "clock")
+                                case .accepted: Label("Segui già · Non seguire più", systemImage: "person.crop.circle.badge.checkmark")
+                                }
                             }
+                            .labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(.bordered)
+                        .fixedSize(horizontal: false, vertical: true)
                         .disabled(store.follows.pending.contains(id) || isLoading)
                         .accessibilityIdentifier("profile-follow-button")
                     } else if !store.follows.pending.contains(id) {
@@ -394,6 +446,95 @@ struct PersonView: View {
     }
 }
 
+private struct ProfileHeader<Actions: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let person: Person
+    let openAvatar: (PostImageSelection) -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let cover = safeImageURL(person.personProfile.personCoverImage) {
+                GeometryReader { geometry in
+                    AsyncImage(url: cover) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { Color.indigo.opacity(0.08) }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+                .frame(height: 132)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                identity
+                actions()
+                if person.personStatus == "inactive" || person.personAttributes.personMemorial || person.personAttributes.personFollowApproval {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if person.personStatus == "inactive" { Label("Account inattivo", systemImage: "pause.circle") }
+                        if person.personAttributes.personMemorial { Label("Account commemorativo", systemImage: "heart") }
+                        if person.personAttributes.personFollowApproval { Label("Richieste di seguito soggette ad approvazione", systemImage: "lock") }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            if let summary = person.personProfile.personSummary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Biografia").font(.headline).accessibilityAddTraits(.isHeader)
+                    MarkdownPostView(summary, baseURL: person.personUri, emojis: person.personAttributes.personCustomEmojis)
+                        .lineSpacing(3)
+                }
+            }
+        }
+        #if os(iOS)
+        .frame(maxWidth: 640, alignment: .leading)
+        #endif
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var identity: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        return layout {
+            if let avatarURL = safeImageURL(person.personProfile.personAvatar) {
+                Button {
+                    openAvatar(PostImageSelection(id: "avatar-\(person.id)", url: avatarURL,
+                                                  description: "Foto profilo di \(person.personProfile.personName)"))
+                } label: {
+                    Avatar(url: avatarURL, size: 64)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Apri foto profilo di \(person.personProfile.personName)")
+                .accessibilityHint("Apre la foto a tutto schermo con zoom")
+            } else {
+                Avatar(url: nil, size: 64)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                CustomEmojiText(person.personProfile.personName, emojis: person.personAttributes.personCustomEmojis,
+                                textStyle: .title2, weight: .bold)
+                    .accessibilityAddTraits(.isHeader)
+                Text(person.handle).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                accountType.font(.footnote).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder
+    private var accountType: some View {
+        switch person.personType {
+        case "application": Label("Applicazione", systemImage: "app.badge")
+        case "feed": Label("Feed", systemImage: "dot.radiowaves.left.and.right")
+        case "group": Label("Comunità", systemImage: "person.3")
+        default: EmptyView()
+        }
+    }
+}
+
 struct CountRow: View {
     let title: String
     let count: Int?
@@ -422,18 +563,20 @@ struct Avatar: View {
     }
 }
 
-// iOS supplies the native back button. macOS gets an explicit toolbar action.
+// Keep a single toolbar action on macOS, including versions that add a native button.
 struct BackNavigation: ViewModifier {
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        content.toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button("Indietro", systemImage: "chevron.left") { dismiss() }
-                    .keyboardShortcut("[", modifiers: .command)
+        content
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button("Indietro", systemImage: "chevron.left") { dismiss() }
+                        .keyboardShortcut("[", modifiers: .command)
+                }
             }
-        }
         #else
         content
         #endif

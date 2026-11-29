@@ -67,6 +67,7 @@ public struct Post: Decodable, Identifiable, Sendable {
         public let postLiked: Bool
         public let postAnnounced: Bool
         public let postDirectAnnounced: Bool
+        public let postBookmarked: Bool?
     }
     public func isOwned(by personID: String?) -> Bool {
         guard let personID else { return false }

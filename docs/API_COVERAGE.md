@@ -22,6 +22,10 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 | PATCH/DELETE /me/follow-requests/{personId} | Approvazione con followStatus=accepted o rifiuto; solo 204 conferma |
 | GET /posts, GET /persons/{personId}/posts | Timeline/Mondo e post/condivisioni degli altri profili; Link validati per la sorgente |
 | GET /hashtags/{tag}/posts | Feed per hashtag da post, commenti e biografie, con paginazione per pubblicazione e `after` |
+| GET /me/collections e /persons/{personId}/collections | Collezioni proprie e del profilo, con appartenenza quando si passa un post o un profilo al selettore |
+| GET /collections/{collectionId}, /posts e /persons | Dettaglio, profili con stato del follow e feed dei post |
+| POST /collections e PATCH /collections/{collectionId} | Creazione con primo elemento opzionale, modifica di descrizione e visibilità |
+| PUT/DELETE /collections/{collectionId}/posts/{postId} e /persons/{personId} | Aggiunta e rimozione della singola voce, confermate con `204` |
 | GET /posts/{postId} | Dettaglio e rilettura di reazioni/conteggi |
 | GET /posts/{postId}/comments | Tutti i livelli di risposta, ordine asc, thread annidati, scroll infinito e Link validato |
 | POST /posts/{postId}/comments | Testo e parent opzionale, senza upload o audience separata |
@@ -50,6 +54,12 @@ GET `/hashtags/{tag}/posts` usa il nome canonico minuscolo senza `#` e richiede 
 GET /search richiede Bearer con scope `api`, invia `q` e `type=profile` e decodifica l’array `profiles` di `PersonReference` in ordine di rilevanza. L’istanza stabilisce la lunghezza minima della ricerca, il limite di risultati e quali profili conosciuti sono visibili. L’avatar può essere assente. Non ci sono continuazioni né richieste condizionali. Un array vuoto indica zero corrispondenze. L’interfaccia distingue endpoint indisponibile (404/405/501), validazione del termine (422), limiti o guasti temporanei e rifiuti di accesso.
 
 Toccando una menzione completa in un post, commento o biografia, il client cerca l’handle e richiede una corrispondenza esatta di nome utente e dominio, senza distinzione tra maiuscole e minuscole. La corrispondenza deve identificare un solo UUID, usato poi per caricare il profilo tramite `GET /persons/{personId}`. La ricerca opera sui profili visibili e conosciuti dall’istanza.
+
+## Collezioni
+
+Le liste partono con `limit=20` e continuano con il `Link rel="next"` restituito dal server. Il client verifica origine, percorso, UUID `after` dell’ultima voce e filtro del selettore prima di riutilizzare il Link. La pagina vuota, l’assenza del Link o il riferimento ripetuto fermano la lettura. Un `422` offre una ripartenza dalla prima pagina.
+
+Il selettore usa `collectionContainsItem` per la spunta di ogni collezione. Il segnalibro del post usa `postBookmarked`, opzionale nel client per le istanze precedenti. Dopo una rimozione confermata, il client rilegge il post per verificare se è ancora salvato in altre collezioni. Se l'esito della scrittura è incerto, il selettore permette di rileggere sia le collezioni sia il segnalibro senza ripetere la scrittura. Il nome si imposta in creazione. Il proprietario può modificare la descrizione, azzerarla con `null` e cambiare la visibilità. La raccolta nuova parte privata.
 
 ## Commenti ed email verificata
 

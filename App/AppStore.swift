@@ -17,6 +17,7 @@ final class AppStore: ObservableObject {
     let publications = PostPublications()
     let follows = PersonFollows()
     let incomingFollowRequests = IncomingFollowRequests()
+    let collectionMembership = CollectionMembership()
     @Published private(set) var currentPersonID: String?
     @Published private(set) var identityError: String?
     @Published private(set) var instanceMetadata: InstanceMetadata?
@@ -67,6 +68,7 @@ final class AppStore: ObservableObject {
             publications.reset()
             follows.reset()
             incomingFollowRequests.reset()
+            collectionMembership.reset()
             sessionGeneration += 1
             instanceMetadata = nil
             instanceMetadataError = nil
@@ -91,6 +93,7 @@ final class AppStore: ObservableObject {
             publications.reset()
             follows.reset()
             incomingFollowRequests.reset()
+            collectionMembership.reset()
             sessionGeneration += 1
             instanceMetadata = nil
             instanceMetadataError = nil

@@ -1,0 +1,12 @@
+{
+  "collectionId": "01900000-0000-7000-8000-000000000001",
+  "collectionName": "Reading list",
+  "collectionDescription": "Posts to read later.",
+  "collectionVisibility": "private",
+  "collectionOwner": {
+    "personId": "01900000-0000-7000-8000-000000000002",
+    "personUsername": "alex",
+    "personDomain": "social.example",
+    "personName": "Alex Example"
+  }
+}

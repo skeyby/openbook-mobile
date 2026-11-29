@@ -24,7 +24,8 @@
     "postMyInteractions": {
       "postLiked": false,
       "postAnnounced": false,
-      "postDirectAnnounced": false
+      "postDirectAnnounced": false,
+      "postBookmarked": false
     }
   }
 ]

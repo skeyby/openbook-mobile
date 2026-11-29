@@ -130,7 +130,7 @@ import Testing
         #expect(PostHashtag(String(repeating: "é", count: 100)) != nil)
     }
 
-    @Test func biographyLinksPreserveLiteralTextEmojiAndURLFragments() throws {
+    @Test func literalModePreservesTextEmojiAndURLFragments() throws {
         let summary = "#Fotografía\n\n**Ciao** <b>mondo</b> :camera: @alex@example.org\nhttps://example.org/?q=#fragment e alex@example.org"
         let document = PostMarkdown(plainText: summary)
         let block = try #require(document.blocks.first)
@@ -145,6 +145,35 @@ import Testing
             if case .image(_, let url) = part { return url == emoji }
             return false
         })
+    }
+
+    @Test func profileBiographyRendersMarkdownLinksAndInAppNavigation() throws {
+        let source = """
+            🎨 Foto e fotografia
+            Comunità di appassionati :camera:
+
+            [Pixelfed](https://pixelfed.example/) e [Licenza (CC BY 4.0)](/licenses/by/4.0).
+
+            Foto di @alex@example.org in #Fotografía. https://example.org/page#fragment
+            """
+        let fixture = try #require(Bundle.module.url(forResource: "person", withExtension: "json", subdirectory: "Fixtures"))
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        var profile = try #require(object["personProfile"] as? [String: Any])
+        profile["personSummary"] = source
+        object["personProfile"] = profile
+        let person = try JSONDecoder().decode(Person.self, from: JSONSerialization.data(withJSONObject: object))
+        let document = PostMarkdown(try #require(person.personProfile.personSummary), baseURL: person.personUri)
+        try #require(document.blocks.count == 3)
+        #expect(String(document.blocks[0].text.characters) == "🎨 Foto e fotografia\nComunità di appassionati :camera:")
+        #expect(String(document.blocks[1].text.characters) == "Pixelfed e Licenza (CC BY 4.0).")
+        #expect(document.blocks[1].text.runs.compactMap(\.link).map(\.absoluteString) == [
+            "https://pixelfed.example/", "https://social.example.org/licenses/by/4.0"
+        ])
+        #expect(document.blocks[2].text.runs.compactMap(\.link).map(\.absoluteString).contains("https://example.org/page#fragment"))
+        #expect(Set(document.destinations.values) == [
+            .mention(PostMention(username: "alex", domain: "example.org")),
+            .hashtag(try #require(PostHashtag("fotografía")))
+        ])
     }
 
     @Test func markdownImagesHaveReadableLinkedAltText() {

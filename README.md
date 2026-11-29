@@ -10,6 +10,7 @@ The project is in early development and follows an evolving, experimental REST A
 - Profiles, personal posts, shared posts, followers and following; profile search by name, username or handle.
 - Follow/unfollow, pending follow state, and approval or rejection of incoming follow requests.
 - Post details, likes and manual boosts, with shared state across screens.
+- Save posts and profiles to collections, and browse collections shared by other profiles.
 - Paginated comments and nested replies, with Markdown, custom emoji and existing attachments; edit or delete your own comments.
 - Post creation with public, unlisted or followers-only visibility; photo/video attachments from the iOS photo picker, alternative descriptions and attachment ordering.
 - Deferred video-publication status, foreground monitoring and cancellation when the server allows it; basic editing and deletion of your own posts.

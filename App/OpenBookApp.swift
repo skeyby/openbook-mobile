@@ -10,9 +10,12 @@ struct OpenBookApp: App {
                 .environmentObject(store)
                 .tint(.indigo)
                 #if os(macOS)
-                .frame(minWidth: 520, minHeight: 620)
+                .frame(minWidth: 520, maxWidth: FeedLayout.windowMaxWidth, minHeight: 620, maxHeight: .infinity)
                 #endif
         }
+        #if os(macOS)
+        .windowResizability(.contentSize)
+        #endif
     }
 }
 
