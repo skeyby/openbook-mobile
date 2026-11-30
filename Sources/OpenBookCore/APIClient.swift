@@ -74,7 +74,7 @@ public struct APIClient: Sendable {
         let next = try posts.isEmpty ? nil : nextLink(response, relativeTo: request.url)
         if let next {
             try validatePostPage(next, source: source, instance: credentials.instance)
-            if case .collection = source { try validateCollectionAnchor(next, lastID: posts.last?.id) }
+            if case .collection = source { try validateUUIDAnchor(next, lastID: posts.last?.id) }
         }
         return PostsPage(posts: posts, nextPage: next)
     }
@@ -119,7 +119,7 @@ public struct APIClient: Sendable {
             valid = valid && !(query["afterAt"] ?? "").isEmpty &&
                 Set(query.keys).isSubset(of: commonKeys.union(["afterAt"]))
         case .collection:
-            try validateCollectionPage(url, path: source.path, filter: nil, instance: instance)
+            try validateUUIDPage(url, path: source.path, filter: nil, instance: instance)
             return
         }
         guard valid else {
@@ -449,16 +449,41 @@ public struct APIClient: Sendable {
         return link.range(of: #"rel\s*=\s*(?:"next"|next)(?:\s|;|,|$)"#, options: .regularExpression) != nil
     }
 
+    public func notifications(next: URL? = nil, credentials: Credentials) async throws -> CollectionPage<InboxNotification> {
+        try await loadUUIDPage(path: "/rest/v1/me/notifications", filter: nil, next: next, credentials: credentials)
+    }
+
+    public func unreadNotificationCount(credentials: Credentials) async throws -> Int {
+        let request = authorizedRequest(path: "/rest/v1/me/notifications/unread-count", credentials: credentials)
+        let (value, _): (UnreadNotifications, HTTPURLResponse) = try await decode(request)
+        guard value.notificationUnreadCount >= 0 else { throw OpenBookError.message("Contatore delle notifiche non valido.") }
+        return value.notificationUnreadCount
+    }
+
+    public func markNotificationsRead(id: String? = nil, credentials: Credentials) async throws {
+        var path = "/rest/v1/me/notifications"
+        if let id {
+            guard let uuid = UUID(uuidString: id) else { throw OpenBookError.message("Identificativo della notifica non valido.") }
+            path += "/\(uuid.uuidString.lowercased())"
+        }
+        var request = authorizedRequest(path: path, credentials: credentials)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"notificationRead":true}"#.utf8)
+        let (_, reply) = try await response(request)
+        guard reply.statusCode == 204 else { throw OpenBookError.message("Lettura della notifica non confermata.") }
+    }
+
     public func collections(source: CollectionSource, next: URL? = nil,
                             credentials: Credentials) async throws -> CollectionPage<SavedCollection> {
         switch source {
         case .mine(let item):
             if let item { try validateCollectionID(item.id) }
-            return try await loadCollectionPage(path: "/rest/v1/me/collections", filter: item?.parameter,
+            return try await loadUUIDPage(path: "/rest/v1/me/collections", filter: item?.parameter,
                                                 next: next, credentials: credentials)
         case .person(let id):
             try validateCollectionID(id)
-            return try await loadCollectionPage(path: "/rest/v1/persons/\(id.lowercased())/collections", filter: nil,
+            return try await loadUUIDPage(path: "/rest/v1/persons/\(id.lowercased())/collections", filter: nil,
                                                 next: next, credentials: credentials)
         }
     }
@@ -466,7 +491,7 @@ public struct APIClient: Sendable {
     public func collectionPeople(id: String, next: URL? = nil,
                                  credentials: Credentials) async throws -> CollectionPage<CollectionPerson> {
         let path = try collectionPath(id)
-        return try await loadCollectionPage(path: path + "/persons", filter: nil, next: next, credentials: credentials)
+        return try await loadUUIDPage(path: path + "/persons", filter: nil, next: next, credentials: credentials)
     }
 
     public func collection(id: String, credentials: Credentials) async throws -> SavedCollection {
@@ -538,26 +563,26 @@ public struct APIClient: Sendable {
         }
     }
 
-    private func loadCollectionPage<Item: Decodable & Identifiable & Sendable>(
+    private func loadUUIDPage<Item: Decodable & Identifiable & Sendable>(
         path: String, filter: URLQueryItem?, next: URL?, credentials: Credentials
     ) async throws -> CollectionPage<Item> where Item.ID == String {
         var query = [URLQueryItem(name: "limit", value: "20")]
         if let filter { query.append(filter) }
         var request = authorizedRequest(path: path, query: query, credentials: credentials)
         if let next {
-            try validateCollectionPage(next, path: path, filter: filter, instance: credentials.instance)
+            try validateUUIDPage(next, path: path, filter: filter, instance: credentials.instance)
             request.url = next
         }
         let (items, reply): ([Item], HTTPURLResponse) = try await decode(request)
         let link = try items.isEmpty ? nil : nextLink(reply, relativeTo: request.url)
         if let link {
-            try validateCollectionPage(link, path: path, filter: filter, instance: credentials.instance)
-            try validateCollectionAnchor(link, lastID: items.last?.id)
+            try validateUUIDPage(link, path: path, filter: filter, instance: credentials.instance)
+            try validateUUIDAnchor(link, lastID: items.last?.id)
         }
         return CollectionPage(items: items, next: link)
     }
 
-    private func validateCollectionPage(_ link: URL, path: String, filter: URLQueryItem?, instance: Instance) throws {
+    private func validateUUIDPage(_ link: URL, path: String, filter: URLQueryItem?, instance: Instance) throws {
         let origin = instance.origin
         let port = origin.scheme == "https" ? 443 : 80
         let parts = URLComponents(url: link, resolvingAgainstBaseURL: false)
@@ -574,11 +599,11 @@ public struct APIClient: Sendable {
               after.flatMap(UUID.init(uuidString:)) != nil,
               limit.map({ $0.value.flatMap(Int.init).map { (1...100).contains($0) } ?? false }) ?? true,
               filter.map({ query.contains($0) }) ?? true else {
-            throw OpenBookError.message("La pagina successiva non appartiene alla collezione richiesta. Ricarica dall’inizio.")
+            throw OpenBookError.message("La pagina successiva non appartiene alla lista richiesta. Ricarica dall’inizio.")
         }
     }
 
-    private func validateCollectionAnchor(_ link: URL, lastID: String?) throws {
+    private func validateUUIDAnchor(_ link: URL, lastID: String?) throws {
         let after = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value
         guard let lastID, after?.lowercased() == lastID.lowercased() else {
             throw OpenBookError.message("Il riferimento della pagina successiva non corrisponde all’ultima voce. Ricarica dall’inizio.")
@@ -642,6 +667,10 @@ public struct APIClient: Sendable {
         }
         return (data, response)
     }
+}
+
+private struct UnreadNotifications: Decodable {
+    let notificationUnreadCount: Int
 }
 
 private struct ProfileSearchResponse: Decodable {

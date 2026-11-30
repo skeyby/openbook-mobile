@@ -56,7 +56,12 @@ struct PostListView<Header: View, RefreshControl: View>: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     if !feed.needsRestart {
-                        Button("Riprova") { Task { await load(reset: !feed.timeline.hasLoaded) } }
+                        Button("Riprova") {
+                            Task {
+                                if case .feed = feed.source, !feed.timeline.hasLoaded { await refresh() }
+                                else { await load(reset: !feed.timeline.hasLoaded) }
+                            }
+                        }
                     }
                     if feed.timeline.hasLoaded {
                         Button("Ricarica dall’inizio") { Task { await refresh() } }

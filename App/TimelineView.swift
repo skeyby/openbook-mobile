@@ -6,6 +6,7 @@ import UIKit
 
 struct TimelineView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
@@ -48,11 +49,20 @@ struct TimelineView: View {
         }
         .onChange(of: navigation.path.isEmpty, restoreSearchIfNeeded)
         .onChange(of: store.sessionRevision, resetSearch)
+        .task(id: pollingSession) {
+            guard pollingSession != nil else { return }
+            await store.notificationInbox.poll { try await store.authorizedCredentials() }
+        }
+    }
+
+    private var pollingSession: Int? {
+        scenePhase == .active && !store.requiresReauthentication ? store.sessionRevision : nil
     }
 
     private var timelineNavigation: some View {
         NavigationStack(path: $navigation.path) {
             PostListView(source: .feed(engine), api: store.api, title: nil, columnWidth: FeedLayout.columnWidth, refreshHeader: {
+                recheckNotifications()
                 await store.loadInstanceMetadata()
                 return true
             }, refreshControl: { refreshButton in
@@ -78,6 +88,7 @@ struct TimelineView: View {
                     switch route {
                     case .myProfile: PersonView(target: .mine)
                     case .followRequests: FollowRequestsView()
+                    case .notifications: NotificationsView()
                     case .myCollections: MyCollectionsView()
                     case .collection(let id): CollectionDetailView(collectionID: id)
                     case .person(let id): PersonView(target: .id(id))
@@ -87,6 +98,7 @@ struct TimelineView: View {
                             .navigationTitle(tag.title)
                             .modifier(BackNavigation())
                     case .post(let id): PostDetailView(postID: id, api: store.api)
+                    case .postComment(let postID, let commentID): PostDetailView(postID: postID, focusCommentID: commentID, api: store.api)
                     case .people(let id, let relationship): PeopleView(personID: id, relationship: relationship)
                     }
                 }
@@ -101,7 +113,9 @@ struct TimelineView: View {
                             .accessibilityIdentifier("new-post-button")
                     }
                     ToolbarItem {
-                        searchButton
+                        if let count = store.notificationInbox.unreadCount {
+                            NotificationBell(count: count) { navigation.path.append(.notifications) }
+                        }
                     }
                     if !isPhone {
                         ToolbarItem { accountMenu { EmptyView() } }
@@ -176,9 +190,22 @@ struct TimelineView: View {
         .accessibilityLabel("Sorgente dei post")
     }
 
+    private func recheckNotifications() {
+        guard store.notificationInbox.unreadCount == nil, !store.requiresReauthentication else { return }
+        let session = store.sessionRevision
+        Task {
+            await store.notificationInbox.refreshCount {
+                guard store.sessionRevision == session else { throw CancellationError() }
+                return try await store.authorizedCredentials()
+            }
+        }
+    }
+
     private func accountMenu(@ViewBuilder refreshButton: () -> some View) -> some View {
         Menu {
             Button("Il mio profilo", systemImage: "person.crop.circle") { navigation.path.append(.myProfile) }
+            Button("Cerca profili", systemImage: "magnifyingglass") { presentSearch(autofocus: true) }
+                .accessibilityIdentifier("profile-search-button")
             Button("Collezioni", systemImage: "bookmark") { navigation.path.append(.myCollections) }
             refreshButton()
             if store.identityError != nil {
@@ -192,20 +219,13 @@ struct TimelineView: View {
             Divider()
             Button(store.requiresReauthentication ? "Accedi di nuovo" : "Scollega istanza", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmDisconnect = true }
         } label: { Label("Menu account", systemImage: "line.3.horizontal") }
-    }
-
-    private var searchButton: some View {
-        Button("Cerca profili", systemImage: "magnifyingglass") { presentSearch(autofocus: true) }
-            .labelStyle(.iconOnly)
-            .accessibilityIdentifier("profile-search-button")
-            #if os(macOS)
-            .help("Cerca profili")
-            .popover(isPresented: Binding(get: { isSearchPresented }, set: { presented in
-                if !presented { closeSearch() }
-            }), arrowEdge: .top) {
-                searchPanel(resultsHeight: 200).frame(width: 340)
-            }
-            #endif
+        #if os(macOS)
+        .popover(isPresented: Binding(get: { isSearchPresented }, set: { presented in
+            if !presented { closeSearch() }
+        }), arrowEdge: .top) {
+            searchPanel(resultsHeight: 200).frame(width: 340)
+        }
+        #endif
     }
 
     #if os(iOS)

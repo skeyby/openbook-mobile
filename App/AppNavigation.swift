@@ -6,6 +6,7 @@ import OpenBookCore
 enum AppRoute: Hashable {
     case myProfile, followRequests, person(String), mention(PostMention), hashtag(PostHashtag), post(String), people(String, Relationship)
     case myCollections, collection(String)
+    case notifications, postComment(postID: String, commentID: String)
 }
 
 @MainActor @Observable

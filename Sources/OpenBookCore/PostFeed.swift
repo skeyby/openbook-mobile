@@ -78,6 +78,10 @@ public final class PostFeed {
         catch {
             if case OpenBookError.http(let status, _) = error {
                 if [401, 403, 404].contains(status) { timeline.clear(); needsRestart = false }
+                if case .feed = source, status == 503 {
+                    errorMessage = "Il feed è temporaneamente indisponibile."
+                    return nil
+                }
                 if case .collection = source, status == 422, !reset {
                     needsRestart = true
                     errorMessage = "Il riferimento per continuare non è più disponibile. Ricarica dall’inizio."

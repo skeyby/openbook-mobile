@@ -7,6 +7,7 @@ public struct InstanceUploadLimits: Decodable, Equatable, Sendable {
     public let maxVideoAttachmentBytes: Int64?
     public let maxRequestBytes: Int64?
     public var allowsImages: Bool { maxAttachmentsPerPost > 0 && maxAttachmentBytes > 0 }
+    public var allowsAudio: Bool { allowsImages }
     public var allowsVideo: Bool { maxAttachmentsPerPost > 0 && (maxVideoAttachmentBytes ?? 0) > 0 }
     public var allowsMedia: Bool { allowsImages || allowsVideo }
 
@@ -37,17 +38,20 @@ public struct InstanceUploadLimits: Decodable, Equatable, Sendable {
             throw OpenBookError.message("L’istanza consente al massimo \(maxAttachmentsPerPost) allegati per post.")
         }
         for (index, attachment) in files.enumerated() {
-            let video = attachment.file.mimeType.hasPrefix("video/")
-            let maximum: Int64
-            if video {
-                guard let videoMaximum = maxVideoAttachmentBytes else {
-                    throw OpenBookError.message("Questa istanza non permette di caricare video.")
-                }
-                maximum = videoMaximum
-            } else { maximum = maxAttachmentBytes }
-            guard Int64(attachment.file.byteCount) <= maximum else {
-                throw OpenBookError.message("L’allegato \(index + 1) supera il limite di \(Self.describe(maximum)) (\(maximum) byte) per \(video ? "video" : "file").")
+            try validateFile(mimeType: attachment.file.mimeType, byteCount: Int64(attachment.file.byteCount), position: index + 1)
+        }
+    }
+    public func validateFile(mimeType: String, byteCount: Int64, position: Int) throws {
+        let video = mimeType.hasPrefix("video/")
+        let maximum: Int64
+        if video {
+            guard let videoMaximum = maxVideoAttachmentBytes, videoMaximum > 0 else {
+                throw OpenBookError.message("Questa istanza non permette di caricare video.")
             }
+            maximum = videoMaximum
+        } else { maximum = maxAttachmentBytes }
+        guard byteCount <= maximum else {
+            throw OpenBookError.message("L’allegato \(position) supera il limite di \(Self.describe(maximum)) (\(maximum) byte) per \(video ? "video" : "file").")
         }
     }
     public func validate(requestBytes: Int64) throws {

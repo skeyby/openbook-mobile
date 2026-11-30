@@ -1,0 +1,13 @@
+[
+  {
+    "notificationId": "01900000-0000-7000-8000-000000000001",
+    "notificationType": "comment",
+    "notificationCreatedAt": "2026-11-30T09:00:00Z",
+    "notificationRead": false,
+    "notificationMessage": "Alex commented on your post.",
+    "notificationTarget": {
+      "postId": "01900000-0000-7000-8000-000000000002",
+      "commentId": "01900000-0000-7000-8000-000000000003"
+    }
+  }
+]

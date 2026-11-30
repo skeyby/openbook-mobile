@@ -8,8 +8,9 @@ private let mediaPostID = "01900000-0000-7000-8000-000000000002"
 private func mediaFixture(_ name: String) throws -> Data {
     try Data(contentsOf: Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")!)
 }
-private func attachment(_ contents: String = "file-bytes", mime: String = "image/jpeg", alt: String = "") throws -> DraftAttachment {
-    let source = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID()).jpg")
+private func attachment(_ contents: String = "file-bytes", mime: String = "image/jpeg", alt: String = "",
+                        fileExtension: String = "jpg") throws -> DraftAttachment {
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID()).\(fileExtension)")
     try Data(contents.utf8).write(to: source)
     defer { try? FileManager.default.removeItem(at: source) }
     return DraftAttachment(file: try DraftMediaFile(copying: source, mimeType: mime), altText: alt)
@@ -103,6 +104,34 @@ private final class MediaProtocol: URLProtocol, @unchecked Sendable {
         body = nil
         #expect(!FileManager.default.fileExists(atPath: url.path))
         #expect(FileManager.default.fileExists(atPath: files[0].file.url.path))
+    }
+
+    @Test func audioOnlyDraftUsesTheSharedFileLimitAndMultipartUpload() async throws {
+        let (key, api, auth) = try setup()
+        MediaBackend.shared.update(key) { $0.createStatus = 201 }
+        let audio = try attachment("audio bytes", mime: "audio/mpeg", alt: "Registrazione di prova", fileExtension: "mp3")
+        let size = Int64(audio.file.byteCount)
+        let allowed = try InstanceUploadLimits(maxAttachmentsPerPost: 1, maxAttachmentBytes: size,
+                                               maxVideoAttachmentBytes: nil, maxRequestBytes: nil)
+        let tooSmall = try InstanceUploadLimits(maxAttachmentsPerPost: 1, maxAttachmentBytes: size - 1,
+                                                maxVideoAttachmentBytes: nil, maxRequestBytes: nil)
+        #expect(allowed.allowsAudio && !allowed.allowsVideo)
+        #expect(throws: (any Error).self) {
+            try tooSmall.validateFile(mimeType: audio.file.mimeType, byteCount: size, position: 1)
+        }
+        let multipart = try MultipartPost(draft: draft([audio]), files: [audio])
+        let payload = String(decoding: try Data(contentsOf: multipart.url), as: UTF8.self)
+        #expect(payload.contains("filename=\"media.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\naudio bytes"))
+
+        let composer = PostComposer(api: api)
+        composer.setUploadLimits(allowed)
+        #expect(composer.add(audio))
+        #expect(composer.canSubmit)
+        let result = try #require(await composer.submit { auth })
+        #expect(!result.wasDeferred && result.post?.id == mediaPostID)
+        let calls = MediaBackend.shared.state(key).calls
+        #expect(calls.count == 1)
+        #expect(calls.first?.contentType?.hasPrefix("multipart/form-data;") == true)
     }
 
     @Test func temporaryMediaOwnershipAndHeaderValidation() throws {

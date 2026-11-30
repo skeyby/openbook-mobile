@@ -1,12 +1,14 @@
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
 import PhotosUI
 import CoreTransferable
+#endif
 import UniformTypeIdentifiers
 import ImageIO
 import AVKit
 import OpenBookCore
 
+#if os(iOS)
 private struct PickedPostMedia: Transferable, Sendable {
     let file: DraftMediaFile
     static var transferRepresentation: some TransferRepresentation {
@@ -22,16 +24,35 @@ private struct PickedPostMedia: Transferable, Sendable {
         return Self(file: try DraftMediaFile(copying: url, mimeType: mime))
     }
 }
+#endif
 
 struct PostMediaPickerView: View {
     @EnvironmentObject private var store: AppStore
     @Bindable var composer: PostComposer
+    #if os(iOS)
     @State private var selection: [PhotosPickerItem] = []
+    #endif
+    @State private var isPickingFiles = false
     @State private var importError: String?
     @State private var importTask: Task<Void, Never>?
     @State private var preview: DraftMediaFile?
 
     private var remaining: Int { max(0, (composer.uploadLimits?.maxAttachmentsPerPost ?? 0) - composer.attachments.count) }
+    private var canAdd: Bool {
+        !composer.isBusy && !composer.uncertain && composer.publication == nil && remaining > 0
+    }
+
+    private var fileTypes: [UTType] {
+        guard let limits = composer.uploadLimits else { return [] }
+        var types: [UTType] = limits.allowsAudio ? [.audio] : []
+        #if os(macOS)
+        if limits.allowsImages { types.append(.image) }
+        if limits.allowsVideo { types.append(contentsOf: [.movie, .video]) }
+        #endif
+        return types
+    }
+
+    #if os(iOS)
     private var filter: PHPickerFilter {
         guard let limits = composer.uploadLimits else { return .images }
         if !limits.allowsVideo { return .images }
@@ -42,17 +63,38 @@ struct PostMediaPickerView: View {
         guard let limits = composer.uploadLimits else { return "Aggiungi allegati" }
         return limits.allowsVideo ? (limits.allowsImages ? "Aggiungi foto o video" : "Aggiungi video") : "Aggiungi foto"
     }
+    #endif
+
     var body: some View {
+        #if os(iOS)
         let title = pickerTitle
+        #endif
         VStack(alignment: .leading, spacing: 12) {
             if let limits = composer.uploadLimits, limits.allowsMedia {
+                #if os(iOS)
                 PhotosPicker(selection: $selection, maxSelectionCount: max(1, remaining), selectionBehavior: .ordered,
                              matching: filter, preferredItemEncoding: .compatible) {
                     Label(title, systemImage: "photo.on.rectangle.angled")
-                }.disabled(composer.isBusy || composer.uncertain || composer.publication != nil || remaining == 0)
+                }.disabled(!canAdd)
+                #endif
+                if !fileTypes.isEmpty {
+                    Button {
+                        isPickingFiles = true
+                    } label: {
+                        #if os(iOS)
+                        Label("Aggiungi audio da File", systemImage: "waveform")
+                        #else
+                        Label("Allega file", systemImage: "paperclip")
+                        #endif
+                    }
+                    .disabled(!canAdd)
+                }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Allegati: \(composer.attachments.count)/\(limits.maxAttachmentsPerPost). Foto: massimo \(InstanceUploadLimits.describe(limits.maxAttachmentBytes)) per file.")
-                    if let videoBytes = limits.maxVideoAttachmentBytes {
+                    Text("Allegati: \(composer.attachments.count)/\(limits.maxAttachmentsPerPost).")
+                    if limits.allowsImages {
+                        Text("Foto e audio: massimo \(InstanceUploadLimits.describe(limits.maxAttachmentBytes)) per file.")
+                    }
+                    if limits.allowsVideo, let videoBytes = limits.maxVideoAttachmentBytes {
                         Text("Video: massimo \(InstanceUploadLimits.describe(videoBytes)) per file.")
                     } else { Text("Video non supportati dall’istanza.") }
                     if let bytes = composer.requestByteCount {
@@ -82,7 +124,7 @@ struct PostMediaPickerView: View {
                                 .frame(width: 64, height: 64).clipped()
                         }.buttonStyle(.plain).accessibilityLabel("Anteprima allegato \(index + 1)")
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(index + 1). \(attachment.file.mimeType.hasPrefix("video/") ? "Video" : "Foto")").font(.subheadline.bold())
+                            Text("\(index + 1). \(attachment.file.mediaTitle)").font(.subheadline.bold())
                             Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.file.byteCount), countStyle: .file)).font(.caption)
                         }
                         Spacer()
@@ -108,34 +150,116 @@ struct PostMediaPickerView: View {
             Text("Formati, numero, dimensioni e durata consentiti dipendono dall’istanza. I video vengono elaborati prima della pubblicazione.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+        .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: fileTypes, allowsMultipleSelection: true,
+                      onCompletion: importFiles)
+        #if os(iOS)
         .onChange(of: selection) { _, items in
-            guard !items.isEmpty, !composer.isBusy else { return }
-            composer.isImporting = true; importError = nil
-            importTask = Task {
-                defer { composer.isImporting = false; selection = []; importTask = nil }
-                for item in items {
-                    do {
-                        try Task.checkCancellation()
-                        guard remaining > 0 else {
-                            importError = "È stato raggiunto il numero massimo di allegati consentito dall’istanza."
-                            break
-                        }
-                        guard let picked = try await item.loadTransferable(type: PickedPostMedia.self) else {
-                            throw OpenBookError.message("Impossibile importare un allegato dalla libreria.")
-                        }
-                        try Task.checkCancellation()
-                        if !composer.add(DraftAttachment(file: picked.file)) {
-                            importError = composer.errorMessage
-                        }
-                    } catch {
-                        if !Task.isCancelled { importError = error.localizedDescription }
+            guard !items.isEmpty else { return }
+            selection = []
+            importItems(items) { item, _, _ in
+                guard let picked = try await item.loadTransferable(type: PickedPostMedia.self) else {
+                    throw OpenBookError.message("Impossibile importare un allegato dalla libreria.")
+                }
+                return picked.file
+            }
+        }
+        #endif
+        .onDisappear { importTask?.cancel() }
+        .sheet(item: $preview) { DraftMediaPreview(file: $0) }
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            let types = fileTypes
+            importItems(urls) { url, limits, position in
+                try await SelectedMediaFile.copy(url, types: types, limits: limits, position: position)
+            }
+        case .failure(let error):
+            importError = error.localizedDescription
+        }
+    }
+
+    private func importItems<Item: Sendable>(_ items: [Item],
+                                             load: @escaping @MainActor (Item, InstanceUploadLimits, Int) async throws -> DraftMediaFile) {
+        guard !items.isEmpty, canAdd else { return }
+        composer.isImporting = true
+        importError = nil
+        importTask = Task {
+            defer { composer.isImporting = false; importTask = nil }
+            for item in items {
+                do {
+                    try Task.checkCancellation()
+                    guard let limits = composer.uploadLimits, remaining > 0 else {
+                        importError = "È stato raggiunto il numero massimo di allegati consentito dall’istanza."
+                        break
                     }
+                    let file = try await load(item, limits, composer.attachments.count + 1)
+                    try Task.checkCancellation()
+                    if !composer.add(DraftAttachment(file: file)) { importError = composer.errorMessage }
+                } catch {
                     if Task.isCancelled { break }
+                    importError = error.localizedDescription
                 }
             }
         }
-        .onDisappear { importTask?.cancel() }
-        .sheet(item: $preview) { DraftMediaPreview(file: $0) }
+    }
+}
+
+private final class SelectedMediaFile: @unchecked Sendable {
+    // Coordination runs on one worker. Foundation permits cancel() from another thread.
+    private let coordinator = NSFileCoordinator()
+
+    static func copy(_ url: URL, types: [UTType], limits: InstanceUploadLimits, position: Int) async throws -> DraftMediaFile {
+        let selection = SelectedMediaFile()
+        let task = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let hasAccess = url.startAccessingSecurityScopedResource()
+            defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+            var coordinationError: NSError?
+            var result: Result<DraftMediaFile, Error>?
+            try Task.checkCancellation()
+            selection.coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { file in
+                result = Result {
+                    try Task.checkCancellation()
+                    let info = try file.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey, .fileSizeKey])
+                    guard info.isRegularFile == true, let size = info.fileSize, size > 0 else {
+                        throw OpenBookError.message("Il file selezionato è vuoto o non disponibile.")
+                    }
+                    let candidates = [info.contentType, UTType(filenameExtension: file.pathExtension)].compactMap { $0 }
+                    guard let type = candidates.first(where: { candidate in types.contains(where: candidate.conforms(to:)) }),
+                          let mime = type.preferredMIMEType else {
+                        throw OpenBookError.message("Il formato del file selezionato non è supportato.")
+                    }
+                    try limits.validateFile(mimeType: mime, byteCount: Int64(size), position: position)
+                    return try DraftMediaFile(copying: file, mimeType: mime)
+                }
+            }
+            try Task.checkCancellation()
+            if let coordinationError { throw coordinationError }
+            guard let result else { throw OpenBookError.message("Impossibile leggere il file selezionato.") }
+            return try result.get()
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+            selection.coordinator.cancel()
+        }
+    }
+}
+
+private extension DraftMediaFile {
+    var mediaTitle: String {
+        if mimeType.hasPrefix("video/") { return "Video" }
+        if mimeType.hasPrefix("audio/") { return "Audio" }
+        return "Foto"
+    }
+
+    var mediaIcon: String {
+        if mimeType.hasPrefix("video/") { return "play.rectangle.fill" }
+        if mimeType.hasPrefix("audio/") { return "waveform" }
+        return "photo"
     }
 }
 
@@ -146,7 +270,7 @@ private struct DraftMediaThumbnail: View {
     var body: some View {
         Group {
             if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() }
-            else { Image(systemName: file.mimeType.hasPrefix("video/") ? "play.rectangle.fill" : "photo").font(.largeTitle).foregroundStyle(.secondary) }
+            else { Image(systemName: file.mediaIcon).font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true) }
         }.task(id: file.id) {
             if file.mimeType.hasPrefix("image/"), let source = CGImageSourceCreateWithURL(file.url as CFURL, nil) {
                 image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -165,18 +289,23 @@ private struct DraftMediaPreview: View {
     @State private var player: AVPlayer
     init(file: DraftMediaFile) {
         self.file = file
-        _player = State(initialValue: file.mimeType.hasPrefix("video/") ? AVPlayer(url: file.url) : AVPlayer())
+        _player = State(initialValue: file.mimeType.hasPrefix("image/") ? AVPlayer() : AVPlayer(url: file.url))
     }
     var body: some View {
         NavigationStack {
             Group {
-                if file.mimeType.hasPrefix("video/") { VideoPlayer(player: player) }
-                else { DraftMediaThumbnail(file: file, maxPixels: 2048) }
+                if file.mimeType.hasPrefix("image/") { DraftMediaThumbnail(file: file, maxPixels: 2048) }
+                else { VideoPlayer(player: player) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle("Anteprima allegato")
+                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
+                #endif
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } } }
-        }.onDisappear { player.pause() }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 300)
+        #endif
+        .onDisappear { player.pause() }
     }
 }
-#endif

@@ -29,9 +29,7 @@ struct NewPostView: View {
                     }
                     .pickerStyle(.menu)
                     .disabled(composer.isBusy)
-                    #if os(iOS)
                     PostMediaPickerView(composer: composer)
-                    #endif
                     Text("Puoi usare Markdown, hashtag e menzioni. Il limite del testo è stabilito dalla tua istanza.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if let message = composer.preflightError {

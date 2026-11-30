@@ -13,6 +13,8 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 | POST /oauth/register, POST /oauth/token | Registrazione client pubblico, Authorization Code/PKCE, rinnovo serializzato |
 | GET /instance | Nome nella home; icona e descrizione lette dal modello ma volutamente non visualizzate |
 | GET /me | Identità autenticata e presentazione del proprio profilo |
+| GET /me/notifications e /me/notifications/unread-count | Lista paginata e contatore delle notifiche non lette |
+| PATCH /me/notifications e /me/notifications/{notificationId} | Segna tutte o una notifica come letta con `notificationRead: true`, confermato da `204` |
 | GET /me/posts | Solo post propri pubblicati, paginazione per pubblicazione e after |
 | GET /persons/{personId} | Profilo navigabile da autore, risultati di ricerca, relazioni e richieste ricevute |
 | GET /search | Ricerca profili per nome, nome utente o handle, risultati per rilevanza senza paginazione |
@@ -42,8 +44,14 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 - GET `/.well-known/oauth-authorization-server` è documentato ma non viene interrogato: il client usa i percorsi OAuth documentati dell’istanza. L’eventuale discovery richiede una validazione dedicata delle destinazioni prima di trasmettere credenziali.
 - ETag/If-None-Match non usati: le letture chiedono rappresentazioni complete senza cache privata persistente. Retry-After non avvia attese o tentativi automatici.
 - Il contratto non espone modifica profilo, gestione di richieste rivolte a comunità o rimozione di follower già accettati. DELETE di una richiesta non è un comando per rimuovere un follower.
-- Upload foto/video implementato per nuovi post su iOS; selezione audio, upload commenti e modifica allegati non implementati. Quote e sondaggi non sono esposti da questi input. I post possono contenere risorse non ancora rappresentate dal modello; gli errori server restano autorevoli.
+- I nuovi post supportano foto, video e audio su iOS e macOS. Il contratto non espone upload nei commenti, modifica degli allegati, quote o sondaggi. I post possono contenere risorse non ancora rappresentate dal modello; gli errori server restano autorevoli.
 - I test automatici usano trasporto simulato. Il successo dei test non dimostra il funzionamento su una particolare istanza: seguire la [guida di verifica](VALIDATION.md) per il collaudo interattivo.
+
+## Notifiche
+
+La campanella compare dopo un conteggio valido. Le istanze precedenti continuano a mostrare la home anche se il conteggio manca. Il controllo si ripete ogni 60 secondi mentre l’app è attiva e il server espone l’endpoint. Aggiornare la home o tornare in primo piano permette di rilevare un upgrade. La lista parte con `limit=20` e segue il `Link rel="next"` validando origine, percorso e l’UUID `after` dell’ultima notifica. Un cursore scaduto (`422`) permette di ripartire dalla prima pagina. Aprire la lista conserva lo stato di lettura. Il contatore viene riletto dopo una scrittura confermata, senza ripetere scritture fallite.
+
+Il client mostra il messaggio in testo semplice fornito dal server. Le destinazioni note aprono post o profili, oppure evidenziano il commento indicato nel relativo post. Una voce priva di destinazione si può comunque segnare come letta. Lo stato fa parte della sessione corrente.
 
 ## Feed hashtag
 

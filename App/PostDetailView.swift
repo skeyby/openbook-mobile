@@ -14,8 +14,13 @@ struct PostDetailView: View {
     @State private var deletionBlocked = false
     @State private var revealedComments = false
     @State private var notice: String?
+    @State private var focusedComment: Comment?
+    @State private var focusMessage: String?
+    @State private var isLoadingFocus = false
+    private let focusCommentID: String?
 
-    init(postID: String, api: APIClient) {
+    init(postID: String, focusCommentID: String? = nil, api: APIClient) {
+        self.focusCommentID = focusCommentID
         _detail = State(initialValue: PostDetail(postID: postID, api: api))
         _comments = State(initialValue: CommentFeed(postID: postID, api: api))
     }
@@ -28,31 +33,39 @@ struct PostDetailView: View {
         Group {
             if let post = detail.post {
                 if let current = store.management.current(post) {
-                    List {
-                        Section {
-                            PostRow(post: current, opensDetails: false)
-                        }
-                        Section {
-                            if commentsAllowed { commentContent }
-                            else {
-                                Button("Mostra i commenti di questo contenuto") { revealedComments = true }
-                                Text("I commenti possono riferirsi al contenuto protetto dall’avviso.").font(.footnote).foregroundStyle(.secondary)
+                    ScrollViewReader { scroll in
+                        List {
+                            Section {
+                                PostRow(post: current, opensDetails: false)
                             }
-                        } header: {
-                            commentHeader
-                        } footer: {
-                            if commentsAllowed && comments.hasLoaded {
-                                Text("Le conversazioni remote possono essere incomplete.").font(.caption)
+                            Section {
+                                if commentsAllowed { commentContent }
+                                else {
+                                    Button("Mostra i commenti di questo contenuto") { revealedComments = true }
+                                    Text("I commenti possono riferirsi al contenuto protetto dall’avviso.").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            } header: {
+                                commentHeader
+                            } footer: {
+                                if commentsAllowed && comments.hasLoaded {
+                                    Text("Le conversazioni remote possono essere incomplete.").font(.caption)
+                                }
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .background(Color.primary.opacity(0.018).background(.background))
+                        #if os(iOS)
+                        .listSectionSpacing(8)
+                        #endif
+                        .refreshable { await load() }
+                        .task(id: focusedComment?.id) {
+                            if let id = focusedComment?.id, commentsAllowed {
+                                await Task.yield()
+                                if !Task.isCancelled { scroll.scrollTo("notification-comment-\(id.lowercased())", anchor: .top) }
                             }
                         }
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.primary.opacity(0.018).background(.background))
-                    #if os(iOS)
-                    .listSectionSpacing(8)
-                    #endif
-                    .refreshable { await load() }
                 } else {
                     ContentUnavailableView("Post eliminato", systemImage: "trash", description: Text("Questo post è stato eliminato. Puoi tornare alla timeline."))
                 }
@@ -77,7 +90,9 @@ struct PostDetailView: View {
         }
         .task { if detail.post == nil { await load() } }
         .task(id: commentsAllowed) {
-            if commentsAllowed && !comments.hasLoaded { await loadComments(reset: true) }
+            guard commentsAllowed else { return }
+            if !comments.hasLoaded { await loadComments(reset: true) }
+            await loadFocusedComment()
         }
         .sheet(isPresented: $showEditor) {
             if let editor {
@@ -141,6 +156,16 @@ struct PostDetailView: View {
     }
 
     @ViewBuilder private var commentContent: some View {
+        let targetComment = focusedComment.flatMap { store.comments.current($0) }
+        let rows = threadRows
+        let targetID = targetComment?.id.lowercased()
+        if let targetComment, !rows.contains(where: { $0.id == targetID }) {
+            focusLabel(for: targetComment)
+            commentRow(targetComment, depth: targetComment.commentParentId == nil ? 0 : 1,
+                       parentUnavailable: targetComment.commentParentId != nil && parentComment(of: targetComment) == nil)
+        } else if let focusMessage {
+            Text(focusMessage).font(.footnote).foregroundStyle(.secondary)
+        }
         if let message = comments.unavailableMessage {
             VStack(alignment: .leading, spacing: 8) {
                 Label(message, systemImage: "bubble.left").foregroundStyle(.secondary)
@@ -148,16 +173,9 @@ struct PostDetailView: View {
                     .disabled(comments.isLoading)
             }.padding(.vertical, 8)
         }
-        ForEach(threadRows) { row in
-            let comment = row.comment
-            CommentRow(comment: comment,
-                       parent: visibleComments.first { $0.id.lowercased() == comment.commentParentId?.lowercased() },
-                       depth: row.depth, parentUnavailable: row.parentUnavailable,
-                       canReply: comments.canWrite && currentPost?.postVisibility != "direct",
-                       reply: { requestEditor(.create(parentID: comment.id, parentName: comment.commentAuthor.personName)) },
-                       edit: { requestEditor(.edit(commentID: comment.id)) },
-                       delete: { deleting = comment })
-                .disabled(deletionBlocked)
+        ForEach(rows) { row in
+            if row.id == targetID { focusLabel(for: row.comment) }
+            commentRow(row.comment, depth: row.depth, parentUnavailable: row.parentUnavailable)
         }
         if let deletionError {
             Text(deletionError).font(.footnote).foregroundStyle(.red)
@@ -171,13 +189,36 @@ struct PostDetailView: View {
             if comments.hasLoaded && !comments.needsRestart {
                 Button("Ricarica dall’inizio") { Task { await loadComments(reset: true) } }
             }
-        } else if comments.hasLoaded && visibleComments.isEmpty && !comments.hasNext {
+        } else if comments.hasLoaded && visibleComments.isEmpty && targetComment == nil && !comments.hasNext {
             Text("Nessun commento disponibile su questa istanza.").foregroundStyle(.secondary)
         }
         if comments.hasNext && comments.errorMessage == nil {
             ProgressView("Altri commenti…").frame(maxWidth: .infinity)
                 .task(id: comments.nextPage) { await loadComments(reset: false) }
         } else if comments.isLoading { ProgressView("Caricamento commenti…") }
+    }
+
+    private func focusLabel(for comment: Comment) -> some View {
+        Label("Commento della notifica", systemImage: "bell")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.tint)
+            .id("notification-comment-\(comment.id.lowercased())")
+    }
+
+    private func parentComment(of comment: Comment) -> Comment? {
+        guard let id = comment.commentParentId?.lowercased() else { return nil }
+        return visibleComments.first { $0.id.lowercased() == id }
+    }
+
+    private func commentRow(_ comment: Comment, depth: Int, parentUnavailable: Bool) -> some View {
+        CommentRow(comment: comment,
+                   parent: parentComment(of: comment),
+                   depth: depth, parentUnavailable: parentUnavailable,
+                   canReply: comments.canWrite && currentPost?.postVisibility != "direct",
+                   reply: { requestEditor(.create(parentID: comment.id, parentName: comment.commentAuthor.personName)) },
+                   edit: { requestEditor(.edit(commentID: comment.id)) },
+                   delete: { deleting = comment })
+            .disabled(deletionBlocked)
     }
 
     private func requestEditor(_ mode: CommentEditor.Mode) {
@@ -216,6 +257,7 @@ struct PostDetailView: View {
     }
     private func load() async {
         guard !comments.isLoading else { return }
+        let refreshFocus = commentsAllowed
         let reactionRevision = store.likes.revision
         let announceRevision = store.announces.revision
         let managementRevision = store.management.revision
@@ -227,7 +269,38 @@ struct PostDetailView: View {
             store.management.ingest([fresh], ifRevision: managementRevision)
             store.comments.ingestPosts([fresh], ifRevision: commentRevision)
             store.collectionMembership.ingest([fresh], ifRevision: membershipRevision)
-            await loadComments(reset: true)
+            if refreshFocus {
+                await loadComments(reset: true)
+                await loadFocusedComment()
+            }
+        }
+    }
+
+    private func loadFocusedComment() async {
+        guard let focusCommentID, commentsAllowed, !isLoadingFocus else { return }
+        if let comment = visibleComments.first(where: { $0.id.lowercased() == focusCommentID }) {
+            focusedComment = comment
+            focusMessage = nil
+            return
+        }
+        isLoadingFocus = true
+        let session = store.sessionRevision
+        let revision = store.comments.revision
+        defer { isLoadingFocus = false }
+        do {
+            let auth = try await store.authorizedCredentials()
+            try Task.checkCancellation()
+            guard session == store.sessionRevision, commentsAllowed else { return }
+            let comment = try await store.api.comment(postID: detail.postID, id: focusCommentID, credentials: auth)
+            try Task.checkCancellation()
+            guard session == store.sessionRevision, commentsAllowed else { return }
+            store.comments.ingest([comment], ifRevision: revision)
+            focusedComment = comment
+            focusMessage = nil
+        } catch {
+            guard session == store.sessionRevision, !Task.isCancelled else { return }
+            if case OpenBookError.http(let status, _) = error, [401, 403, 404].contains(status) { focusedComment = nil }
+            focusMessage = "Commento della notifica non disponibile. \(error.localizedDescription)"
         }
     }
 }
