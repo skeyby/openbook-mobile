@@ -10,8 +10,6 @@
 		0D6C83246CE0B16A4A1AE511 /* Sources/OpenBookCore/PostMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3633A7C5E651936796166A74 /* Sources/OpenBookCore/PostMarkdown.swift */; };
 		144851D86A1671FAB6B6F825 /* App/KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB124EB97FF5B085C8D0E85 /* App/KeychainStore.swift */; };
 		1AED35F51C531CF22CE81124 /* App/BrowserAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90BC6912DFB2C4682877C176 /* App/BrowserAuthentication.swift */; };
-		EAC193D574B1443D8874D4C1 /* App/CollectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC193D574B1443D8874D4C2 /* App/CollectionsView.swift */; };
-		A2CF6DB759E64A9EA6E4B801 /* App/NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CF6DB759E64A9EA6E4B802 /* App/NotificationsView.swift */; };
 		2F6E327DF27FC70386CC008A /* App/OpenBookApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B2C92E80DE10FC85FA98F6 /* App/OpenBookApp.swift */; };
 		391810473412F6672193B0B4 /* Sources/OpenBookCore/Instance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 930626057EFDF972D0078FA8 /* Sources/OpenBookCore/Instance.swift */; };
 		3CB106E0D64B6A256CC798FF /* App/AppNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF4832684381827E6A1BB6C /* App/AppNavigation.swift */; };
@@ -26,6 +24,8 @@
 		8D12D89EF89523710B42B8AA /* App/NewPostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D602190CC742BAFBD658967 /* App/NewPostView.swift */; };
 		9092DB90F33E713C834FEB00 /* Sources/OpenBookCore/PostLikes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFDF9C5C1356D34C63B5FCE /* Sources/OpenBookCore/PostLikes.swift */; };
 		919EF8862BA1AC78A2A5E1BC /* Sources/OpenBookCore/PostManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8AEF3618E7DCEE1AA39D379 /* Sources/OpenBookCore/PostManagement.swift */; };
+		A2CF6DB759E64A9EA6E4B801 /* App/NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CF6DB759E64A9EA6E4B802 /* App/NotificationsView.swift */; };
+		A2CF6DB759E64A9EA6E4B803 /* Sources/OpenBookCore/Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CF6DB759E64A9EA6E4B804 /* Sources/OpenBookCore/Notifications.swift */; };
 		AA10232AAE6D1BD1C2B35516 /* Sources/OpenBookCore/PostFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5310A229D620A4D77B61EB28 /* Sources/OpenBookCore/PostFeed.swift */; };
 		ABAA5EF4BAD0E84E879C041A /* App/PostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F362A8899E95740A1597C368 /* App/PostDetailView.swift */; };
 		ADBB126E76AC4AA9A0FA62B2 /* Sources/OpenBookCore/IncomingFollowRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADBB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/IncomingFollowRequests.swift */; };
@@ -51,9 +51,9 @@
 		D0876DE8261DC3D7FDEB2D94 /* App/AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF2C0908FA1A949F0857078 /* App/AppStore.swift */; };
 		DAAB126E76AC4AA9A0FA62B2 /* Sources/OpenBookCore/PostTimestamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAAB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/PostTimestamp.swift */; };
 		DBAB126E76AC4AA9A0FA62B2 /* Sources/OpenBookCore/CredentialRenewal.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBAB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/CredentialRenewal.swift */; };
-		EAC193D574B1443D8874D4C3 /* Sources/OpenBookCore/Collections.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC193D574B1443D8874D4C4 /* Sources/OpenBookCore/Collections.swift */; };
-		A2CF6DB759E64A9EA6E4B803 /* Sources/OpenBookCore/Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CF6DB759E64A9EA6E4B804 /* Sources/OpenBookCore/Notifications.swift */; };
 		EAAB126E76AC4AA9A0FA62B2 /* App/PostImageViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAAB126E76AC4AA9A0FA62B1 /* App/PostImageViewer.swift */; };
+		EAC193D574B1443D8874D4C1 /* App/CollectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC193D574B1443D8874D4C2 /* App/CollectionsView.swift */; };
+		EAC193D574B1443D8874D4C3 /* Sources/OpenBookCore/Collections.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC193D574B1443D8874D4C4 /* Sources/OpenBookCore/Collections.swift */; };
 		F0AB126E76AC4AA9A0FA62B2 /* App/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F0AB126E76AC4AA9A0FA62B1 /* App/Assets.xcassets */; };
 		F4DBF95FDA5EC5E1E9AEB164 /* App/EditPostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3D5F2D56B01210960ECE177 /* App/EditPostView.swift */; };
 		F5AB126E76AC4AA9A0FA6202 /* App/PostVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AB126E76AC4AA9A0FA6201 /* App/PostVideoView.swift */; };
@@ -90,9 +90,9 @@
 		79A64683552F47F211D562F1 /* App/OpenBook.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App/OpenBook.entitlements; sourceTree = SOURCE_ROOT; };
 		8BCD5BC4CDFDF0918087C782 /* OpenBook.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = OpenBook.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		90BC6912DFB2C4682877C176 /* App/BrowserAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/BrowserAuthentication.swift; sourceTree = SOURCE_ROOT; };
-		EAC193D574B1443D8874D4C2 /* App/CollectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/CollectionsView.swift; sourceTree = SOURCE_ROOT; };
-		A2CF6DB759E64A9EA6E4B802 /* App/NotificationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/NotificationsView.swift; sourceTree = SOURCE_ROOT; };
 		930626057EFDF972D0078FA8 /* Sources/OpenBookCore/Instance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/Instance.swift; sourceTree = SOURCE_ROOT; };
+		A2CF6DB759E64A9EA6E4B802 /* App/NotificationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/NotificationsView.swift; sourceTree = SOURCE_ROOT; };
+		A2CF6DB759E64A9EA6E4B804 /* Sources/OpenBookCore/Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/Notifications.swift; sourceTree = SOURCE_ROOT; };
 		ABBBFD8F11DE81D4DD6D415E /* Sources/OpenBookCore/OAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/OAuth.swift; sourceTree = SOURCE_ROOT; };
 		ADBB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/IncomingFollowRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/IncomingFollowRequests.swift; sourceTree = SOURCE_ROOT; };
 		ADBB126E76AC4AA9A0FA62B3 /* App/FollowRequestsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/FollowRequestsView.swift; sourceTree = SOURCE_ROOT; };
@@ -117,11 +117,11 @@
 		D8863E7C24431086285FFFDC /* App/PostListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/PostListView.swift; sourceTree = SOURCE_ROOT; };
 		DAAB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/PostTimestamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/PostTimestamp.swift; sourceTree = SOURCE_ROOT; };
 		DBAB126E76AC4AA9A0FA62B1 /* Sources/OpenBookCore/CredentialRenewal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/CredentialRenewal.swift; sourceTree = SOURCE_ROOT; };
-		EAC193D574B1443D8874D4C4 /* Sources/OpenBookCore/Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/Collections.swift; sourceTree = SOURCE_ROOT; };
-		A2CF6DB759E64A9EA6E4B804 /* Sources/OpenBookCore/Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/Notifications.swift; sourceTree = SOURCE_ROOT; };
 		DDF4832684381827E6A1BB6C /* App/AppNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AppNavigation.swift; sourceTree = SOURCE_ROOT; };
 		E8AEF3618E7DCEE1AA39D379 /* Sources/OpenBookCore/PostManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/PostManagement.swift; sourceTree = SOURCE_ROOT; };
 		EAAB126E76AC4AA9A0FA62B1 /* App/PostImageViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/PostImageViewer.swift; sourceTree = SOURCE_ROOT; };
+		EAC193D574B1443D8874D4C2 /* App/CollectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/CollectionsView.swift; sourceTree = SOURCE_ROOT; };
+		EAC193D574B1443D8874D4C4 /* Sources/OpenBookCore/Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/OpenBookCore/Collections.swift; sourceTree = SOURCE_ROOT; };
 		F0AB126E76AC4AA9A0FA62B1 /* App/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = App/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		F362A8899E95740A1597C368 /* App/PostDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/PostDetailView.swift; sourceTree = SOURCE_ROOT; };
 		F5AB126E76AC4AA9A0FA6201 /* App/PostVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/PostVideoView.swift; sourceTree = SOURCE_ROOT; };
@@ -429,7 +429,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = 7N73LAQU36;
@@ -558,7 +558,7 @@
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = App/OpenBook.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = 7N73LAQU36;
 				ENABLE_APP_SANDBOX = YES;
