@@ -9,12 +9,29 @@ public enum PostVisibility: String, CaseIterable, Identifiable, Codable, Sendabl
     }
 }
 
+public struct PostCoordinates: Encodable, Equatable, Sendable {
+    public let locationLatitude: Double
+    public let locationLongitude: Double
+
+    public init?(latitude: Double, longitude: Double) {
+        guard (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude) else { return nil }
+        locationLatitude = latitude
+        locationLongitude = longitude
+    }
+}
+
 public struct NewPost: Encodable, Sendable {
+    public struct Attributes: Encodable, Sendable {
+        public let postLocation: PostCoordinates
+    }
+
     public let postContent: String
     public let postVisibility: PostVisibility
     public let postAttachments: [NewPostAttachment]?
+    public let postAttributes: Attributes?
 
-    public init(content: String, visibility: PostVisibility, attachments: [NewPostAttachment]? = nil) throws {
+    public init(content: String, visibility: PostVisibility, attachments: [NewPostAttachment]? = nil,
+                location: PostCoordinates? = nil) throws {
         let hasText = !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasText || (content.isEmpty && !(attachments?.isEmpty ?? true)) else {
             throw OpenBookError.message("Scrivi il testo del post prima di pubblicare.")
@@ -22,6 +39,7 @@ public struct NewPost: Encodable, Sendable {
         postContent = content
         postVisibility = visibility
         postAttachments = attachments
+        postAttributes = location.map { Attributes(postLocation: $0) }
     }
 }
 
@@ -52,6 +70,7 @@ public final class PostComposer {
     public var visibility: PostVisibility = .public
     public var isImporting = false
     public private(set) var attachments: [DraftAttachment] = []
+    public private(set) var location: PostCoordinates?
     public private(set) var uploadLimits: InstanceUploadLimits?
     public func setUploadLimits(_ limits: InstanceUploadLimits?) { uploadLimits = limits }
     public var requestByteCount: Int64? {
@@ -72,7 +91,7 @@ public final class PostComposer {
     @ObservationIgnored private let api: APIClient
 
     public init(api: APIClient = APIClient()) { self.api = api }
-    public var hasDraft: Bool { !content.isEmpty || !attachments.isEmpty }
+    public var hasDraft: Bool { !content.isEmpty || !attachments.isEmpty || location != nil }
     public var isBusy: Bool { isSubmitting || isImporting }
     public var canSubmit: Bool {
         !isBusy && !uncertain && publication == nil &&
@@ -107,6 +126,12 @@ public final class PostComposer {
         attachments.swapAt(index, target)
     }
 
+    public func setLocation(_ value: PostCoordinates?) {
+        guard !isSubmitting, !uncertain, publication == nil else { return }
+        location = value
+        errorMessage = nil
+    }
+
     public func submit(refreshLimits: (() async throws -> InstanceUploadLimits?)? = nil, credentials: () async throws -> Credentials) async -> PostCreation? {
         guard canSubmit else { return nil }
         isSubmitting = true
@@ -133,7 +158,8 @@ public final class PostComposer {
 
     private func makeDraft(files: [DraftAttachment]) throws -> NewPost {
         let metadata = try files.enumerated().map { try NewPostAttachment(filePart: "attachment\($0.offset + 1)", altText: $0.element.altText) }
-        return try NewPost(content: content, visibility: visibility, attachments: files.isEmpty ? nil : metadata)
+        return try NewPost(content: content, visibility: visibility, attachments: files.isEmpty ? nil : metadata,
+                           location: location)
     }
     private func validate(files: [DraftAttachment], draft: NewPost, limits: InstanceUploadLimits?) throws {
         if files.isEmpty {
@@ -149,6 +175,7 @@ public final class PostComposer {
     public func allowAnotherAttempt() { guard !isSubmitting else { return }; uncertain = false }
     public func reset() {
         guard !isBusy else { return }
-        content = ""; visibility = .public; attachments = []; errorMessage = nil; uncertain = false; publication = nil
+        content = ""; visibility = .public; attachments = []; location = nil
+        errorMessage = nil; uncertain = false; publication = nil
     }
 }

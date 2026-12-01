@@ -9,6 +9,8 @@ private final class CreationBackend: @unchecked Sendable {
         var valid = true
         var content: String?
         var visibility: String?
+        var fields: Set<String> = []
+        var location: PostCoordinates?
     }
     private let lock = NSLock()
     private var states: [String: State] = [:]
@@ -17,7 +19,7 @@ private final class CreationBackend: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return states[key] ?? State()
     }
-    func record(_ request: URLRequest) {
+    func record(_ request: URLRequest) -> State {
         let key = request.value(forHTTPHeaderField: "X-Test-Session")!
         var data = request.httpBody ?? Data()
         if data.isEmpty, let stream = request.httpBodyStream {
@@ -29,17 +31,23 @@ private final class CreationBackend: @unchecked Sendable {
                 data.append(contentsOf: bytes.prefix(count))
             }
         }
-        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let attributes = body?["postAttributes"] as? [String: Any]
+        let location = attributes?["postLocation"] as? [String: Any]
         lock.lock(); defer { lock.unlock() }
         var value = states[key] ?? State()
         value.requests += 1
         value.valid = value.valid && request.url?.path == "/rest/v1/posts" && request.httpMethod == "POST"
             && request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token"
             && request.value(forHTTPHeaderField: "Content-Type") == "application/json"
-            && Set(body?.keys.map { $0 } ?? []) == Set(["postContent", "postVisibility"])
-        value.content = body?["postContent"]
-        value.visibility = body?["postVisibility"]
+        value.fields = Set(body?.keys.map { $0 } ?? [])
+        value.content = body?["postContent"] as? String
+        value.visibility = body?["postVisibility"] as? String
+        if let latitude = location?["locationLatitude"] as? Double, let longitude = location?["locationLongitude"] as? Double {
+            value.location = PostCoordinates(latitude: latitude, longitude: longitude)
+        } else { value.location = nil }
         states[key] = value
+        return value
     }
 }
 
@@ -47,7 +55,7 @@ private final class CreationProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        CreationBackend.shared.record(request)
+        let recorded = CreationBackend.shared.record(request)
         let mode = request.value(forHTTPHeaderField: "X-Test-Mode") ?? "ok"
         if mode == "timeout" {
             client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return
@@ -55,6 +63,11 @@ private final class CreationProtocol: URLProtocol, @unchecked Sendable {
         let status: Int
         let data: Data
         switch mode {
+        case "legacy-location" where recorded.fields.contains("postAttributes"):
+            status = 422; data = Data(#"{"title":"Unprocessable Content","errors":{"postAttributes":["This field is not supported."]}}"#.utf8)
+        case "mixed-location-validation":
+            status = 422
+            data = Data(#"{"errors":{"postAttributes.postLocation.locationLatitude":["Latitudine non valida."],"postContent":["Il testo supera il limite dell’istanza."]}}"#.utf8)
         case "validation": status = 422; data = Data(#"{"title":"Unprocessable Content","errors":{"postContent":["Il testo supera il limite dell’istanza."]}}"#.utf8)
         case "server": status = 500; data = Data(#"{"title":"Internal Server Error"}"#.utf8)
         case "bad201": status = 201; data = Data("not JSON".utf8)
@@ -101,9 +114,55 @@ private final class CreationProtocol: URLProtocol, @unchecked Sendable {
         #expect(result.post?.id == "01900000-0000-7000-8000-000000000002")
         let recorded = CreationBackend.shared.state(key)
         #expect(recorded.valid)
+        #expect(recorded.fields == ["postContent", "postVisibility"])
         #expect(recorded.content == text)
         #expect(recorded.visibility == visibility.rawValue)
         #expect(recorded.requests == 1)
+    }
+
+    @Test func locationAcceptsCoordinatesWithinBounds() {
+        #expect(PostCoordinates(latitude: -90, longitude: 180) != nil)
+        #expect(PostCoordinates(latitude: 90.01, longitude: 0) == nil)
+        #expect(PostCoordinates(latitude: 0, longitude: -180.01) == nil)
+        #expect(PostCoordinates(latitude: .nan, longitude: 0) == nil)
+        #expect(PostCoordinates(latitude: 0, longitude: .infinity) == nil)
+    }
+
+    @Test func explicitRetryWithoutLocationWorksOnOlderServers() async throws {
+        let (key, api, credentials) = try setup(mode: "legacy-location")
+        let composer = PostComposer(api: api)
+        #expect(composer.location == nil)
+        let location = try #require(PostCoordinates(latitude: 60.1708, longitude: 24.9375))
+        composer.setLocation(location)
+        #expect(!composer.canSubmit)
+        composer.content = "Bozza con località"
+        #expect(await composer.submit { credentials } == nil)
+        let rejected = CreationBackend.shared.state(key)
+        #expect(rejected.valid && rejected.location == location)
+        #expect(rejected.fields == ["postContent", "postVisibility", "postAttributes"])
+        #expect(rejected.requests == 1)
+        #expect(!composer.uncertain && composer.location == location)
+        #expect(composer.errorMessage?.contains("Disattiva «Aggiungi località al post»") == true)
+        composer.setLocation(nil)
+        #expect(await composer.submit { credentials } != nil)
+        let retried = CreationBackend.shared.state(key)
+        #expect(retried.requests == 2 && retried.content == "Bozza con località")
+        #expect(retried.fields == ["postContent", "postVisibility"])
+        composer.reset()
+        #expect(!composer.hasDraft && composer.location == nil)
+    }
+
+    @Test func locationValidationDoesNotHideOtherRejectedFields() async throws {
+        let (key, api, credentials) = try setup(mode: "mixed-location-validation")
+        let composer = PostComposer(api: api)
+        composer.content = "Bozza con località"
+        let location = try #require(PostCoordinates(latitude: 60.1708, longitude: 24.9375))
+        composer.setLocation(location)
+        #expect(await composer.submit { credentials } == nil)
+        #expect(composer.errorMessage?.contains("Il testo supera il limite dell’istanza.") == true)
+        #expect(composer.errorMessage?.contains("Disattiva «Aggiungi località al post»") == false)
+        #expect(composer.hasDraft && !composer.uncertain)
+        #expect(CreationBackend.shared.state(key).requests == 1)
     }
 
     @Test func preventsConcurrentAndRepeatedSubmissionAfterSuccess() async throws {

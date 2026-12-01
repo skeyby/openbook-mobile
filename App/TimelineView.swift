@@ -61,25 +61,7 @@ struct TimelineView: View {
 
     private var timelineNavigation: some View {
         NavigationStack(path: $navigation.path) {
-            PostListView(source: .feed(engine), api: store.api, title: nil, columnWidth: FeedLayout.columnWidth, refreshHeader: {
-                recheckNotifications()
-                await store.loadInstanceMetadata()
-                return true
-            }, refreshControl: { refreshButton in
-                if isPhone {
-                    accountMenu { refreshButton }
-                } else {
-                    refreshButton
-                }
-            }) {
-                if store.requiresReauthentication {
-                    Text("Sessione scaduta. Usa Accedi di nuovo nel menu account per ricollegare l’istanza.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                PostPublicationsView { feedRevision = UUID() }
-            }
-                .id("\(engine.rawValue)-\(feedRevision.uuidString)")
-                .safeAreaInset(edge: .top, spacing: 0) { sourceBar }
+            timelineContent
                 .navigationTitle(instanceName)
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -157,6 +139,37 @@ struct TimelineView: View {
                 .font(.subheadline).padding().background(.regularMaterial)
             }
         }
+    }
+
+    private var timelineContent: some View {
+        let feed = PostListView(source: .feed(engine), api: store.api, title: nil, columnWidth: FeedLayout.columnWidth, refreshHeader: {
+            recheckNotifications()
+            await store.loadInstanceMetadata()
+            return true
+        }, refreshControl: { refreshButton in
+            if isPhone {
+                accountMenu { refreshButton }
+            } else {
+                refreshButton
+            }
+        }) {
+            if store.requiresReauthentication {
+                Text("Sessione scaduta. Usa Accedi di nuovo nel menu account per ricollegare l’istanza.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            PostPublicationsView { feedRevision = UUID() }
+        }
+        .id("\(engine.rawValue)-\(feedRevision.uuidString)")
+
+        #if os(macOS)
+        // Rebuilding the list as the composer closes can leave a stale top inset on macOS.
+        return VStack(spacing: 0) {
+            sourceBar
+            feed
+        }
+        #else
+        return feed.safeAreaInset(edge: .top, spacing: 0) { sourceBar }
+        #endif
     }
 
     private var sourceBar: some View {

@@ -34,7 +34,7 @@ Tutti i percorsi REST sotto `/rest/v1`; OAuth e discovery alla radice.
 | GET /posts/{postId}/comments/{commentId} | Rilettura autorevole prima della modifica |
 | PATCH /posts/{postId}/comments/{commentId} | Solo testo del proprio commento, preservando allegati e parent |
 | DELETE /posts/{postId}/comments/{commentId} | Cancellazione propria confermata solo con 204; risposte conservate |
-| POST /posts, PATCH/DELETE /posts/{postId} | Creazione JSON testuale o multipart multimediale; modifica basilare e cancellazione dei propri post |
+| POST /posts, PATCH/DELETE /posts/{postId} | Creazione JSON o multipart con località opzionale, modifica basilare e cancellazione dei propri post |
 | GET /postPublication/{postPublicationId} | Monitoraggio owner-only della pubblicazione differita, senza avviare elaborazioni |
 | DELETE /postPublication/{postPublicationId} | Annullamento di invii pending/failed con conferma; solo 204 è successo |
 | PUT/DELETE /posts/{postId}/like e /announce | Like e rilanci manuali, stato condiviso con i dettagli |
@@ -82,6 +82,8 @@ I contatori e commentLiked sono leggibili, ma non ci sono operazioni per cambiar
 Il supporto ai commenti viene verificato tramite GET prima di esporre le azioni. Istanze precedenti che rispondono 405/501, oppure 404 con post ancora leggibile, ricevono un messaggio di indisponibilità e nessun comando di creazione/risposta. Il controllo è locale al dettaglio, recuperabile con refresh e distinto da errori temporanei o accesso negato; non assume che un singolo 404 significhi incompatibilità di tutta l’istanza.
 
 ## Upload post e pubblicazioni differite
+
+Con il consenso dell’utente, POST /posts invia `postAttributes.postLocation` con `locationLatitude` e `locationLongitude` numeriche sia in JSON sia nel JSON del multipart. L’istanza associa la città vicina, se disponibile. Con lo switch spento il client omette `postAttributes`. Se un server precedente rifiuta il campo, la bozza resta disponibile e l’utente può disattivare la località e riprovare.
 
 POST /posts accetta JSON solo testuale senza postAttachments, oppure multipart/form-data: parte post JSON senza filename e parti file riferite una volta ciascuna tramite NewPostAttachment.filePart. L’ordine dell’array determina la presentazione. mediaAltText è opzionale/nullable e limitato a 1000 caratteri; l’app permette una descrizione per file. Testo esattamente vuoto ammesso solo con allegati, soli spazi sempre rifiutati. GET /instance espone instanceUploadLimits: maxAttachmentsPerPost, maxAttachmentBytes, maxVideoAttachmentBytes e maxRequestBytes. Il client verifica quantità, limite per tipo e dimensione multipart completa prima dell’invio. Valori assenti o non validi significano zero allegati; maxVideoAttachmentBytes null disabilita i video, maxRequestBytes null non impone un tetto totale dichiarato. Il server resta autorevole per formati, durata e limiti infrastrutturali inferiori.
 

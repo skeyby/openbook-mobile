@@ -8,6 +8,8 @@
     </dict></array>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>NSLocalNetworkUsageDescription</key><string>OpenBook si collega alla tua istanza di sviluppo nella rete locale.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>OpenBook usa la posizione quando scegli di aggiungere una località al post. Le coordinate vengono inviate all’istanza quando pubblichi.</string>
+    <key>NSLocationUsageDescription</key><string>OpenBook usa la posizione quando scegli di aggiungere una località al post. Le coordinate vengono inviate all’istanza quando pubblichi.</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
     <key>UISupportedInterfaceOrientations~ipad</key><array>

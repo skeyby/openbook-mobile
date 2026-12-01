@@ -60,95 +60,70 @@ struct PostMediaPickerView: View {
         return .any(of: [.images, .videos])
     }
     private var pickerTitle: String {
-        guard let limits = composer.uploadLimits else { return "Aggiungi allegati" }
-        return limits.allowsVideo ? (limits.allowsImages ? "Aggiungi foto o video" : "Aggiungi video") : "Aggiungi foto"
+        guard let limits = composer.uploadLimits else { return "Foto o video" }
+        return limits.allowsVideo ? (limits.allowsImages ? "Foto o video" : "Video") : "Foto"
     }
     #endif
 
     var body: some View {
-        #if os(iOS)
-        let title = pickerTitle
-        #endif
-        VStack(alignment: .leading, spacing: 12) {
-            if let limits = composer.uploadLimits, limits.allowsMedia {
-                #if os(iOS)
-                PhotosPicker(selection: $selection, maxSelectionCount: max(1, remaining), selectionBehavior: .ordered,
-                             matching: filter, preferredItemEncoding: .compatible) {
-                    Label(title, systemImage: "photo.on.rectangle.angled")
-                }.disabled(!canAdd)
-                #endif
-                if !fileTypes.isEmpty {
-                    Button {
-                        isPickingFiles = true
-                    } label: {
-                        #if os(iOS)
-                        Label("Aggiungi audio da File", systemImage: "waveform")
-                        #else
-                        Label("Allega file", systemImage: "paperclip")
-                        #endif
-                    }
-                    .disabled(!canAdd)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Allegati")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let limits = composer.uploadLimits, limits.allowsMedia {
+                    Text("\(composer.attachments.count) di \(limits.maxAttachmentsPerPost)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(composer.attachments.count) allegati su un massimo di \(limits.maxAttachmentsPerPost)")
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Allegati: \(composer.attachments.count)/\(limits.maxAttachmentsPerPost).")
-                    if limits.allowsImages {
-                        Text("Foto e audio: massimo \(InstanceUploadLimits.describe(limits.maxAttachmentBytes)) per file.")
-                    }
-                    if limits.allowsVideo, let videoBytes = limits.maxVideoAttachmentBytes {
-                        Text("Video: massimo \(InstanceUploadLimits.describe(videoBytes)) per file.")
-                    } else { Text("Video non supportati dall’istanza.") }
-                    if let bytes = composer.requestByteCount {
-                        Text("Invio completo: \(InstanceUploadLimits.describe(bytes))\(limits.maxRequestBytes.map { " di \(InstanceUploadLimits.describe($0))" } ?? " (senza limite complessivo dichiarato)").")
-                    } else if let maximum = limits.maxRequestBytes {
-                        Text("Invio completo: massimo \(InstanceUploadLimits.describe(maximum)), inclusi testo e struttura degli allegati.")
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(store.instanceMetadataError == nil ? "Questa istanza non supporta il caricamento di allegati." : "Non è possibile verificare i limiti degli allegati. Riprova prima di aggiungere file.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
-            Button("Aggiorna limiti allegati") { Task { await store.loadInstanceMetadata() } }
-                .font(.caption).disabled(composer.isBusy)
+            if let limits = composer.uploadLimits, limits.allowsMedia {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { pickerButtons }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 8) { pickerButtons }
+                }
+                .buttonStyle(.bordered)
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
+                .disabled(!canAdd)
+            } else if store.instanceMetadataError != nil {
+                Text("Impossibile verificare i limiti degli allegati.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Riprova", action: reloadLimits)
+                    .font(.footnote).disabled(composer.isBusy)
+            } else if store.instanceMetadata == nil {
+                ProgressView("Verifica disponibilità allegati…")
+                    .controlSize(.small).font(.footnote)
+            } else {
+                Text("Gli allegati non sono disponibili su questa istanza.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Aggiorna disponibilità", action: reloadLimits)
+                    .font(.footnote).disabled(composer.isBusy)
+            }
             if composer.isImporting {
                 HStack {
                     ProgressView("Preparazione allegati…")
                     Button("Interrompi") { importTask?.cancel() }
                 }
             }
-            if let importError { Text(importError).font(.footnote).foregroundStyle(.red) }
-            ForEach(Array(composer.attachments.enumerated()), id: \.element.id) { index, attachment in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Button { preview = attachment.file } label: {
-                            DraftMediaThumbnail(file: attachment.file)
-                                .frame(width: 64, height: 64).clipped()
-                        }.buttonStyle(.plain).accessibilityLabel("Anteprima allegato \(index + 1)")
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(index + 1). \(attachment.file.mediaTitle)").font(.subheadline.bold())
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.file.byteCount), countStyle: .file)).font(.caption)
-                        }
-                        Spacer()
-                        Button("Rimuovi", systemImage: "trash") { composer.removeAttachment(id: attachment.id) }
-                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                    }
-                    TextField("Descrizione alternativa (facoltativa)", text: Binding(
-                        get: { composer.attachments.first { $0.id == attachment.id }?.altText ?? "" },
-                        set: { composer.setAltText(id: attachment.id, text: $0) }), axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Descrizione alternativa allegato \(index + 1)")
-                    if attachment.altText.unicodeScalars.count > 1000 {
-                        Text("La descrizione può contenere al massimo 1000 caratteri.").font(.caption).foregroundStyle(.red)
-                    }
-                    HStack {
-                        Button("Sposta prima", systemImage: "arrow.up") { composer.moveAttachment(id: attachment.id, offset: -1) }.disabled(index == 0)
-                        Button("Sposta dopo", systemImage: "arrow.down") { composer.moveAttachment(id: attachment.id, offset: 1) }.disabled(index == composer.attachments.count - 1)
-                    }.font(.caption).buttonStyle(.borderless)
-                }
-                .padding(12).background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                .disabled(composer.isBusy || composer.uncertain)
+            if let importError, importError != composer.errorMessage {
+                Label(importError, systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(.red)
             }
-            Text("Formati, numero, dimensioni e durata consentiti dipendono dall’istanza. I video vengono elaborati prima della pubblicazione.")
-                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(Array(composer.attachments.enumerated()), id: \.element.id) { index, attachment in
+                attachmentRow(attachment, at: index)
+            }
+            if let limits = composer.uploadLimits, limits.allowsMedia {
+                DisclosureGroup("Limiti di caricamento") {
+                    uploadDetails(limits)
+                        .padding(.top, 6)
+                }
+                .font(.footnote)
+            }
         }
         .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: fileTypes, allowsMultipleSelection: true,
                       onCompletion: importFiles)
@@ -166,6 +141,116 @@ struct PostMediaPickerView: View {
         #endif
         .onDisappear { importTask?.cancel() }
         .sheet(item: $preview) { DraftMediaPreview(file: $0) }
+    }
+
+    @ViewBuilder
+    private var pickerButtons: some View {
+        #if os(iOS)
+        let title = pickerTitle
+        PhotosPicker(selection: $selection, maxSelectionCount: max(1, remaining), selectionBehavior: .ordered,
+                     matching: filter, preferredItemEncoding: .compatible) {
+            Label(title, systemImage: "photo.on.rectangle")
+        }
+        #endif
+        if !fileTypes.isEmpty {
+            Button {
+                isPickingFiles = true
+            } label: {
+                #if os(iOS)
+                Label("Audio da File", systemImage: "waveform")
+                #else
+                Label("Allega file", systemImage: "paperclip")
+                #endif
+            }
+        }
+    }
+
+    private func uploadDetails(_ limits: InstanceUploadLimits) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if limits.allowsImages {
+                Text("Foto e audio fino a \(InstanceUploadLimits.describe(limits.maxAttachmentBytes)) per file.")
+            }
+            if limits.allowsVideo, let videoBytes = limits.maxVideoAttachmentBytes {
+                Text("Video fino a \(InstanceUploadLimits.describe(videoBytes)) per file. L’istanza li elabora prima della pubblicazione.")
+            } else {
+                Text("Questa istanza non supporta i video.")
+            }
+            if let bytes = composer.requestByteCount, let maximum = limits.maxRequestBytes {
+                Text("Dimensione totale dell’invio: \(InstanceUploadLimits.describe(bytes)) di \(InstanceUploadLimits.describe(maximum)).")
+            } else if let maximum = limits.maxRequestBytes {
+                Text("Dimensione totale dell’invio fino a \(InstanceUploadLimits.describe(maximum)), inclusi testo e allegati.")
+            } else if let bytes = composer.requestByteCount {
+                Text("Dimensione totale dell’invio: \(InstanceUploadLimits.describe(bytes)).")
+            }
+            if store.instanceMetadataError != nil {
+                Text("Impossibile aggiornare i limiti. Sono mostrati gli ultimi valori disponibili.")
+            }
+            Button("Aggiorna limiti", action: reloadLimits)
+                .disabled(composer.isBusy)
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func attachmentRow(_ attachment: DraftAttachment, at index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { preview = attachment.file } label: {
+                    DraftMediaThumbnail(file: attachment.file)
+                        .frame(width: 48, height: 48)
+                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Anteprima allegato \(index + 1)")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(attachment.file.mediaTitle).font(.subheadline.weight(.semibold))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.file.byteCount), countStyle: .file))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Menu {
+                    Button("Sposta prima", systemImage: "arrow.up") {
+                        composer.moveAttachment(id: attachment.id, offset: -1)
+                    }
+                    .disabled(index == 0)
+                    Button("Sposta dopo", systemImage: "arrow.down") {
+                        composer.moveAttachment(id: attachment.id, offset: 1)
+                    }
+                    .disabled(index == composer.attachments.count - 1)
+                    Divider()
+                    Button("Rimuovi allegato", systemImage: "trash", role: .destructive) {
+                        composer.removeAttachment(id: attachment.id)
+                        importError = nil
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .imageScale(.large)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Azioni per l’allegato \(index + 1)")
+            }
+            TextField("Descrizione alternativa (facoltativa)", text: Binding(
+                get: { composer.attachments.first { $0.id == attachment.id }?.altText ?? "" },
+                set: { composer.setAltText(id: attachment.id, text: $0) }), axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Descrizione alternativa allegato \(index + 1)")
+            if attachment.altText.unicodeScalars.count > 1000 {
+                Text("La descrizione può contenere al massimo 1000 caratteri.")
+                    .font(.caption).foregroundStyle(.red)
+            }
+        }
+        .padding(12)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        .disabled(composer.isBusy || composer.uncertain)
+    }
+
+    private func reloadLimits() {
+        Task { await store.loadInstanceMetadata() }
     }
 
     private func importFiles(_ result: Result<[URL], Error>) {

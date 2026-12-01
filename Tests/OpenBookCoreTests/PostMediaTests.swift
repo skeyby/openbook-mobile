@@ -134,6 +134,22 @@ private final class MediaProtocol: URLProtocol, @unchecked Sendable {
         #expect(calls.first?.contentType?.hasPrefix("multipart/form-data;") == true)
     }
 
+    @Test func videoMultipartIncludesCoordinatesInPostMetadataAndSize() throws {
+        let video = try attachment("video bytes", mime: "video/mp4", fileExtension: "mp4")
+        let location = try #require(PostCoordinates(latitude: 60.1708, longitude: 24.9375))
+        let draft = try NewPost(content: "Video", visibility: .public,
+                                attachments: [NewPostAttachment(filePart: "attachment1")], location: location)
+        let body = try MultipartPost(draft: draft, files: [video])
+        let bytes = try Data(contentsOf: body.url)
+        #expect(try MultipartPost.bodyByteCount(draft: draft, files: [video]) == Int64(bytes.count))
+        let text = String(decoding: bytes, as: UTF8.self)
+        let json = text.components(separatedBy: "\r\n\r\n")[1].components(separatedBy: "\r\n--")[0]
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let attributes = try #require(object["postAttributes"] as? [String: Any])
+        let encoded = try #require(attributes["postLocation"] as? [String: Double])
+        #expect(encoded == ["locationLatitude": 60.1708, "locationLongitude": 24.9375])
+    }
+
     @Test func temporaryMediaOwnershipAndHeaderValidation() throws {
         let source = FileManager.default.temporaryDirectory.appendingPathComponent("source-\(UUID()).jpg")
         try Data("source".utf8).write(to: source)

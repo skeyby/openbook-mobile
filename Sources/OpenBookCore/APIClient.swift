@@ -259,7 +259,8 @@ public struct APIClient: Sendable {
         try Task.checkCancellation()
         do {
             // Keep the body owner alive until URLSession has finished reading the file.
-            let (data, response) = try await response(request, uploadFile: multipart?.url)
+            let (data, response) = try await response(request, uploadFile: multipart?.url,
+                                                       publishingLocation: draft.postAttributes != nil)
             withExtendedLifetime(multipart) { }
             if response.statusCode == 201 { return PostCreation(post: try? JSONDecoder().decode(Post.self, from: data)) }
             if response.statusCode == 202 {
@@ -627,7 +628,8 @@ public struct APIClient: Sendable {
         catch { throw OpenBookError.message("La risposta non corrisponde al formato API atteso. La specifica potrebbe essere cambiata.") }
     }
 
-    private func response(_ input: URLRequest, tokenExchange: Bool = false, uploadFile: URL? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func response(_ input: URLRequest, tokenExchange: Bool = false, uploadFile: URL? = nil,
+                          publishingLocation: Bool = false) async throws -> (Data, HTTPURLResponse) {
         var request = input
         request.setValue("application/json, application/problem+json", forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -638,6 +640,10 @@ public struct APIClient: Sendable {
         guard let response = rawResponse as? HTTPURLResponse else { throw OpenBookError.message("Risposta del server non valida.") }
         guard (200..<300).contains(response.statusCode) else {
             let problem = try? JSONDecoder().decode(Problem.self, from: data)
+            if publishingLocation, response.statusCode == 422, let fields = problem?.errors?.keys, !fields.isEmpty,
+               fields.allSatisfy({ $0 == "postAttributes" || $0 == "postAttributes.postLocation" || $0.hasPrefix("postAttributes.postLocation.") }) {
+                throw OpenBookError.http(422, "L’istanza non ha accettato la posizione. Disattiva «Aggiungi località al post» per pubblicare senza.")
+            }
             if response.statusCode == 403, problem?.code == "emailVerificationRequired" {
                 throw OpenBookError.http(403, "Verifica il tuo indirizzo email sul sito dell’istanza prima di pubblicare post o commenti. Dopo la verifica puoi riprovare senza accedere nuovamente.")
             }
